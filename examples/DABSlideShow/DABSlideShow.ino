@@ -381,6 +381,7 @@ static bool ValidateDABSettings(JsonDocument &doc) {
 }
 
 bool DABFileRead() {
+  bool rc = false;
   int e;
   int s;
   DynamicJsonDocument doc(32 * 1048);

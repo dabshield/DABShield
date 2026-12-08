@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DABShield Library ? User Guide & API Reference</title>
+<style>
+:root { color-scheme: light; font-family: Arial, Helvetica, sans-serif; color: #202124; background: #f5f7fa; }
+body { margin: 0; padding: 32px 18px; line-height: 1.6; }
+article { max-width: 980px; margin: auto; padding: 42px 54px; background: #fff; border-top: 8px solid #126b83; box-shadow: 0 2px 14px #00000012; }
+h1, h2, h3, h4 { line-height: 1.25; color: #124b5b; }
+h1 { font-size: 2.25rem; margin: 0 0 1.2rem; }
+h2 { font-size: 1.55rem; margin-top: 2.3rem; border-bottom: 1px solid #dbe5e8; padding-bottom: .35rem; }
+h3 { font-size: 1.2rem; margin-top: 1.6rem; }
+p, li { font-size: 1rem; }
+a { color: #087b9b; }
+blockquote { margin: 1rem 0; padding: .7rem 1rem; border-left: 4px solid #e2a93b; background: #fff8e8; }
+pre { overflow-x: auto; padding: 16px; border-radius: 6px; background: #f1f4f6; border: 1px solid #dce3e7; line-height: 1.45; white-space: pre-wrap; }
+pre code { font-family: Consolas, 'Courier New', monospace; font-size: .92rem; }
+code { font-family: Consolas, 'Courier New', monospace; background: #f1f4f6; padding: .08em .25em; border-radius: 3px; }
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+th, td { border: 1px solid #d5dfe3; padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: #eaf2f4; color: #124b5b; }
+@media (max-width: 700px) { body { padding: 0; } article { padding: 24px 18px; } h1 { font-size: 1.8rem; } }
+</style>
+</head>
+<body><article>
+<h1>DABShield Library</h1>
+<p>Control the DABShield receiver from an Arduino-compatible board. The library supports DAB, DAB+ and FM reception, including service information, DAB slideshow data, and FM RDS data.</p>
+<blockquote><strong>Hardware note:</strong> This library is for the DABShield hardware. Check the board&#x27;s pinout and connection guide before wiring it to your Arduino. Supported SPI pins, chip-select wiring, voltage levels, and audio outputs depend on the board and shield revision.</blockquote>
+<h2>Contents</h2>
+<ul>
+<li><a href="#installation">Installation</a></li>
+<li><a href="#getting-started">Getting started</a></li>
+<li><a href="#spi-connection">SPI connection</a></li>
+<li><a href="#dab-operation">DAB operation</a></li>
+<li><a href="#fm-operation">FM operation</a></li>
+<li><a href="#audio-controls">Audio controls</a></li>
+<li><a href="#callbacks-and-slideshow-images">Callbacks and slideshow images</a></li>
+<li><a href="#api-reference">API reference</a></li>
+<li><a href="#data-types-and-public-fields">Data types and public fields</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+</ul>
+<h2>Installation</h2>
+<p>Install <strong>DABShield</strong> from Arduino IDE Library Manager, or copy the <code>DABShield</code> library folder into your Arduino <code>libraries</code> folder. Include the library in your sketch:</p>
+<pre><code>#include &lt;SPI.h&gt;
+#include &lt;DABShield.h&gt;</code></pre>
+<p>Examples are provided in the library&#x27;s <code>examples</code> folder:</p>
+<ul>
+<li><code>DABApp</code> — serial-console DAB/FM example</li>
+<li><code>DABLCD</code> — character LCD radio</li>
+<li><code>DABSlideShow</code> — colour-display DAB slideshow example for ESP32</li>
+<li><code>HybridRadio</code> — colour-display and RadioDNS example for ESP32</li>
+</ul>
+<p>The display examples have additional board and library requirements described in their sketch headers.</p>
+<h2>Getting started</h2>
+<p>The library uses the application&#x27;s <code>DABSpiMsg()</code> function to transfer bytes over SPI. Define that function once in the sketch; see <a href="#spi-connection">SPI connection</a>.</p>
+<pre><code>#include &lt;SPI.h&gt;
+#include &lt;DABShield.h&gt;
+
+constexpr uint8_t DAB_CS = 8; // Use the chip-select pin wired to your shield.
+constexpr uint8_t BAND_DAB = 0;
+
+DAB Dab;
+
+void RadioInfoUpdated();
+
+void setup()
+{
+  Serial.begin(115200);
+
+  pinMode(DAB_CS, OUTPUT);
+  digitalWrite(DAB_CS, HIGH);
+  SPI.begin();
+
+  Dab.setCallback(RadioInfoUpdated);
+  Dab.begin(BAND_DAB);
+
+  if (Dab.error != 0)
+  {
+    Serial.print(F(&quot;DABShield initialisation error: &quot;));
+    Serial.println(Dab.error);
+  }
+}
+
+void loop()
+{
+  Dab.task();
+}
+
+void RadioInfoUpdated()
+{
+  Serial.println(Dab.ServiceData);
+}
+
+void DABSpiMsg(unsigned char *data, uint32_t len)
+{
+  SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(DAB_CS, LOW);
+  SPI.transfer(data, len);
+  digitalWrite(DAB_CS, HIGH);
+  SPI.endTransaction();
+}</code></pre>
+<p><code>Dab.task()</code> must be called repeatedly from <code>loop()</code> (or an equivalent regularly scheduled task). It polls the receiver and dispatches service-data callbacks. Do not call <code>DABSpiMsg()</code> from application code; it is the SPI transport hook used by the library.</p>
+<h2>SPI connection</h2>
+<p>The sketch must provide this function:</p>
+<pre><code>void DABSpiMsg(unsigned char *data, uint32_t len);</code></pre>
+<p>The library passes a command or response buffer to this function. The implementation must transfer exactly <code>len</code> bytes in place: transmit the bytes in <code>data</code> and replace them with the received bytes. The bundled examples use SPI mode 0, MSB first, and start at 2 MHz.</p>
+<p>The chip-select pin is selected by the sketch and must match the wiring. The examples commonly use pin 8 on non-ESP32 boards and pin 12 on ESP32 boards; these are example conventions, not a substitute for checking the shield and board pinout.</p>
+<p>Some SAMD and SAM examples use software/bit-banged SPI, enabled by defining <code>DAB_SPI_BITBANG</code> in the sketch. Follow the pin setup in <code>DABApp</code> or <code>DABLCD</code> if using that configuration.</p>
+<p>The optional custom-pin overload configures the receiver&#x27;s interrupt, reset and power-enable pins:</p>
+<pre><code>Dab.begin(band, interruptPin, resetPin, powerEnablePin);</code></pre>
+<p>It does not configure SPI chip select or SPI data/clock pins; those remain the application&#x27;s responsibility.</p>
+<h2>DAB operation</h2>
+<h3>Select DAB mode</h3>
+<pre><code>Dab.begin();       // Same as begin(0): DAB
+Dab.begin(0);      // DAB</code></pre>
+<p><code>begin()</code> initializes the receiver and detects the DABShield Pro codec when present. Call it after setting up SPI. The <code>band</code> argument is <code>0</code> for DAB or <code>1</code> for FM. Reinitializing with <code>begin()</code> switches modes.</p>
+<h3>Tune an ensemble</h3>
+<p>DAB tuning uses a <strong>frequency-table index</strong>, not a frequency in kHz. The library provides 37 Band III entries:</p>
+<pre><code>for (uint8_t index = 0; index &lt; DAB_FREQS; ++index)
+{
+  Dab.tune(index);
+  if (Dab.servicevalid())
+  {
+    Serial.println(Dab.Ensemble);
+    Serial.print(F(&quot;Frequency (kHz): &quot;));
+    Serial.println(Dab.freq_khz(index));
+    break;
+  }
+}</code></pre>
+<p><code>Dab.freq_khz(index)</code> returns the frequency for a valid index, or <code>0</code> if the index is out of range. <code>DAB_FREQS</code> is the number of supported table entries.</p>
+<p>An invalid index passed to <code>tune(uint8_t)</code> or <code>tuneservice()</code> is ignored and sets <code>Dab.error</code> to <code>0x80</code>; no DAB tune command is sent.</p>
+<h3>Find and select services</h3>
+<p>After a successful ensemble tune, <code>Dab.numberofservices</code> and <code>Dab.service[]</code> contain the discovered services:</p>
+<pre><code>Dab.tune(0);
+
+if (Dab.servicevalid())
+{
+  for (uint8_t i = 0; i &lt; Dab.numberofservices; ++i)
+  {
+    Serial.print(i);
+    Serial.print(F(&quot;: &quot;));
+    Serial.println(Dab.service[i].Label);
+  }
+
+  if (Dab.numberofservices &gt; 0)
+  {
+    Dab.set_service(0);
+  }
+}</code></pre>
+<p><code>set_service(index)</code> selects an entry in the current <code>service[]</code> list. Check that the index is less than <code>numberofservices</code> before calling it.</p>
+<p>Use <code>tuneservice()</code> when a service&#x27;s frequency index, service ID and component ID have already been saved:</p>
+<pre><code>Dab.tuneservice(freqIndex, serviceID, componentID);</code></pre>
+<p>Service order can change after rescanning or retuning. Persist the service identifiers and frequency rather than assuming a service will always have the same array index.</p>
+<h3>Service validity</h3>
+<pre><code>bool found = Dab.servicevalid();</code></pre>
+<p>Checks the receiver&#x27;s current DAB signal/service status. It is commonly used after <code>tune()</code> while scanning frequencies.</p>
+<h2>FM operation</h2>
+<h3>Select FM and tune</h3>
+<pre><code>constexpr uint8_t BAND_FM = 1;
+
+Dab.begin(BAND_FM);
+Dab.tune((uint16_t)8750); // 87.50 MHz</code></pre>
+<p>FM tuning uses units of <strong>10 kHz</strong>: <code>8750</code> means 87.50 MHz and <code>10790</code> means 107.90 MHz. Use a <code>uint16_t</code> value or cast when calling the FM overload; the DAB overload takes a <code>uint8_t</code> frequency-table index.</p>
+<h3>Seek</h3>
+<pre><code>bool stationFound = Dab.seek(1, 1); // Seek up, wrap at band edge</code></pre>
+<ul>
+<li><code>dir</code>: <code>1</code> seeks up; <code>0</code> seeks down.</li>
+<li><code>wrap</code>: nonzero wraps at the band edge; <code>0</code> stops at the edge.</li>
+<li>Returns the receiver&#x27;s FM station-valid result after seeking.</li>
+</ul>
+<h3>FM status and RDS</h3>
+<pre><code>bool stationValid = Dab.status();</code></pre>
+<p>In FM mode, <code>status()</code> refreshes reception information and returns the FM <code>valid</code> flag. FM RDS data is made available through the public fields <code>pi</code>, <code>ps</code> and <code>pty</code>; service text is in <code>ServiceData</code>.</p>
+<h2>Audio controls</h2>
+<pre><code>Dab.vol(32);                   // Volume: 0 (minimum) through 63 (maximum)
+Dab.mute(true, true);           // Mute both channels
+Dab.mute(false, false);         // Unmute both channels
+Dab.mute(true, false);          // Mute left only
+Dab.mono(true);                 // Mono
+Dab.mono(false);                // Stereo
+Dab.speaker(SPEAKER_STEREO);    // Pro speaker output configuration</code></pre>
+<p><code>speaker()</code> selects <code>SPEAKER_NONE</code>, <code>SPEAKER_DIFF</code> or <code>SPEAKER_STEREO</code>. The built-in speaker codec controls (<code>speaker</code>, <code>bass</code>, <code>mid</code> and <code>treble</code>) apply to DABShield Pro. Bass, mid and treble accept levels from <code>-12</code> to <code>12</code>.</p>
+<p>For non-Pro shields, <code>digitalouput(true)</code> enables the receiver&#x27;s digital audio output in I2S master mode; <code>digitalouput(false)</code> disables it. The API spelling is <code>digitalouput</code> (with the <code>u</code> before <code>t</code>), matching the existing library.</p>
+<h2>Callbacks and slideshow images</h2>
+<h3>Service-data callback</h3>
+<p>Register a callback with the signature <code>void callback(void)</code>:</p>
+<pre><code>void ServiceDataUpdated()
+{
+  Serial.println(Dab.ServiceData);
+}
+
+void setup()
+{
+  // Set up SPI first.
+  Dab.setCallback(ServiceDataUpdated);
+  Dab.begin();
+}</code></pre>
+<p>Call <code>Dab.task()</code> regularly to process receiver events and invoke the callback. The callback may be used for DAB service text and FM RDS updates. Keep callback work short; copy any data needed later rather than keeping pointers into receiver/library buffers.</p>
+<h3>DAB slideshow callback</h3>
+<p>Register a caller-owned buffer and callback before tuning to a DAB service:</p>
+<pre><code>constexpr size_t IMAGE_BUFFER_SIZE = 48 * 1024;
+uint8_t imageBuffer[IMAGE_BUFFER_SIZE];
+
+void ShowImage(uint8_t *image, uint32_t size, ImageType type)
+{
+  if (type == DAB_JPEG)
+  {
+    // Decode or display image[0..size) here.
+  }
+}
+
+void setup()
+{
+  // Set up SPI first.
+  Dab.slideshow(imageBuffer, sizeof(imageBuffer), ShowImage);
+  Dab.begin();
+}</code></pre>
+<p>The buffer must remain valid for as long as the library uses it. The image data is assembled in this buffer and reused; consume or copy it during the callback. The current library invokes the callback for complete JPEG and PNG slideshow objects that fit the supplied buffer. JPEG, PNG, GIF and BMP enum values exist, but the current parser dispatches JPEG and PNG images.</p>
+<h2>API reference</h2>
+<table><thead><tr><th>Method</th><th>Description</th></tr></thead><tbody>
+<tr><td><code>DAB()</code></td><td>Creates a receiver object.</td></tr>
+<tr><td><code>begin()</code></td><td>Initializes in DAB mode.</td></tr>
+<tr><td><code>begin(band)</code></td><td>Initializes in DAB (<code>0</code>) or FM (<code>1</code>) mode.</td></tr>
+<tr><td><code>begin(band, interruptPin, resetPin, powerEnablePin)</code></td><td>Initializes using custom receiver control pins.</td></tr>
+<tr><td><code>end()</code></td><td>Turns off the receiver power-enable output.</td></tr>
+<tr><td><code>task()</code></td><td>Polls for receiver events and dispatches callbacks. Call regularly.</td></tr>
+<tr><td><code>setCallback(callback)</code></td><td>Registers the service-data callback.</td></tr>
+<tr><td><code>tune(uint8_t freqIndex)</code></td><td>Tunes to a DAB frequency-table index.</td></tr>
+<tr><td><code>tune(uint16_t frequency10kHz)</code></td><td>Tunes to an FM frequency in 10 kHz units.</td></tr>
+<tr><td><code>tuneservice(freqIndex, serviceID, compID)</code></td><td>Tunes directly to a known DAB service.</td></tr>
+<tr><td><code>set_service(index)</code></td><td>Selects a service from the current DAB service list.</td></tr>
+<tr><td><code>servicevalid()</code></td><td>Returns whether the current DAB reception has a valid service.</td></tr>
+<tr><td><code>seek(direction, wrap)</code></td><td>Seeks to an FM station; returns station validity.</td></tr>
+<tr><td><code>status()</code></td><td>Refreshes current reception information; returns FM validity in FM mode and <code>true</code> in DAB mode.</td></tr>
+<tr><td><code>status(serviceID, compID)</code></td><td>Refreshes DAB information for the specified service; returns <code>false</code> in FM mode.</td></tr>
+<tr><td><code>time(DABTime *time)</code></td><td>Reads the receiver&#x27;s DAB time into a <code>DABTime</code>. See the return-value note below.</td></tr>
+<tr><td><code>freq_khz(index)</code></td><td>Returns a DAB table frequency in kHz, or <code>0</code> for an invalid index.</td></tr>
+<tr><td><code>vol(level)</code></td><td>Sets volume from 0 to 63.</td></tr>
+<tr><td><code>mute(left, right)</code></td><td>Independently mutes the left and right channels.</td></tr>
+<tr><td><code>mono(enable)</code></td><td>Enables or disables mono output.</td></tr>
+<tr><td><code>speaker(value)</code></td><td>Selects Pro speaker output configuration.</td></tr>
+<tr><td><code>bass(level)</code>, <code>mid(level)</code>, <code>treble(level)</code></td><td>Set Pro codec equalizer levels from -12 to 12.</td></tr>
+<tr><td><code>digitalouput(enable)</code></td><td>Enables/disables non-Pro digital output (I2S master mode when enabled).</td></tr>
+<tr><td><code>slideshow(buffer, size, callback)</code></td><td>Registers the image assembly buffer and slideshow callback.</td></tr>
+</tbody></table>
+<p><strong><code>time()</code> return-value compatibility note:</strong> The current implementation returns <code>false</code> after reading time successfully and <code>true</code> if passed a null pointer. Check the pointer before calling and use a non-null <code>DABTime</code> object. This legacy return convention may be corrected in a future API version.</p>
+<h2>Data types and public fields</h2>
+<h3>Enums</h3>
+<pre><code>enum DABSpeaker { SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO };
+enum ServiceType { SERVICE_NONE, SERVICE_AUDIO, SERVICE_DATA };
+enum AudioMode { DUAL, MONO, STEREO, JOINT_STEREO };
+enum ImageType { DAB_GIF, DAB_JPEG, DAB_BMP, DAB_PNG };</code></pre>
+<h3>Service and time structures</h3>
+<pre><code>typedef struct {
+  uint8_t Freq;
+  uint32_t ServiceID;
+  uint32_t CompID;
+  char Label[17];
+} DABService;
+
+typedef struct {
+  uint16_t Year;
+  uint8_t Months, Days, Hours, Minutes, Seconds;
+} DABTime;</code></pre>
+<h3>Receiver fields</h3>
+<p>Fields are public and updated as the receiver is queried or events are processed.</p>
+<table><thead><tr><th>Field(s)</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>Ensemble</code>, <code>EnsembleID</code>, <code>ECC</code></td><td>Current DAB ensemble label, identifier and extended country code.</td></tr>
+<tr><td><code>service[]</code>, <code>numberofservices</code></td><td>Current ensemble service list and its length. <code>DAB_MAX_SERVICES</code> is 24 on AVR Uno and 32 on other targets.</td></tr>
+<tr><td><code>ServiceData</code></td><td>Current DAB service text or FM radio text. Buffer capacity is <code>DAB_MAX_SERVICEDATA_LEN</code> (128 bytes).</td></tr>
+<tr><td><code>freq_index</code></td><td>Current DAB frequency-table index.</td></tr>
+<tr><td><code>freq</code></td><td>Current FM frequency in 10 kHz units.</td></tr>
+<tr><td><code>valid</code>, <code>signalstrength</code>, <code>snr</code>, <code>quality</code></td><td>Current reception validity and receiver status values.</td></tr>
+<tr><td><code>type</code>, <code>dabplus</code>, <code>bitrate</code>, <code>samplerate</code>, <code>mode</code>, <code>pty</code></td><td>DAB service/audio information.</td></tr>
+<tr><td><code>pi</code>, <code>ps</code>, <code>pty</code></td><td>FM RDS program identifier, program service name and program type.</td></tr>
+<tr><td><code>Year</code>, <code>Months</code>, <code>Days</code>, <code>Hours</code>, <code>Minutes</code></td><td>Time values last read from the receiver. <code>time()</code> also fills a <code>DABTime</code>.</td></tr>
+<tr><td><code>PartNo</code>, <code>ChipRevision</code>, <code>RomID</code>, <code>VerMajor</code>, <code>VerMinor</code>, <code>VerBuild</code></td><td>Receiver part and firmware information.</td></tr>
+<tr><td><code>LibMajor</code>, <code>LibMinor</code></td><td>Library version numbers.</td></tr>
+<tr><td><code>Pro</code>, <code>speakeroutput</code></td><td>Whether a Pro codec was detected and its selected speaker output.</td></tr>
+<tr><td><code>error</code></td><td>Last reported command error. <code>0</code> indicates no reported error; <code>0x80</code> is used for timeout/invalid DAB frequency index.</td></tr>
+<tr><td><code>imagebuffer</code>, <code>imagebuffersize</code></td><td>Slideshow buffer pointer and capacity registered by <code>slideshow()</code>.</td></tr>
+</tbody></table>
+<p>The <code>DABService</code> and <code>DABTime</code> fields and all receiver status fields are ordinary public C++ members; they are not separate getter functions.</p>
+<h2>Troubleshooting</h2>
+<ul>
+<li><strong><code>DABSpiMsg</code> not declared/defined:</strong> provide exactly one <code>DABSpiMsg(unsigned char *, uint32_t)</code> implementation in the sketch.</li>
+<li><strong><code>Dab.error</code> is nonzero after initialization:</strong> check SPI wiring, chip select, reset/power pins, shield connection and board voltage compatibility.</li>
+<li><strong>No DAB services:</strong> verify the antenna and reception, then scan valid indices from <code>0</code> through <code>DAB_FREQS - 1</code>. <code>servicevalid()</code> reports whether an ensemble was found.</li>
+<li><strong>No callback data:</strong> call <code>setCallback()</code> before tuning and call <code>task()</code> regularly.</li>
+<li><strong>No slideshow callback:</strong> register a sufficiently large image buffer and callback before tuning; the image must be a supported JPEG/PNG object that fits the buffer.</li>
+<li><strong>Confusing DAB/FM overload:</strong> use a <code>uint8_t</code> index for DAB and a <code>uint16_t</code> frequency in 10 kHz units for FM.</li>
+</ul>
+<p>For wiring diagrams and board-specific information, see the <a href="https://www.dabshield.com/circuit">DABShield circuit guide</a>. For working sketches, use the examples installed with the library.</p>
+</article></body>
+</html>
