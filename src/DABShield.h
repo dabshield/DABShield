@@ -24,6 +24,9 @@
 // v2.0.6 27/02/2026 - Added End Command
 // v2.1.0 11/05/2026 - Added Slideshow
 // v2.1.3 25/06/2026 - Reduced the Polling rate
+// v2.1.6 11/12/2026 - Faster begin(): shorter reset waits, flash SPI clock 20 MHz (about 0.4s quicker)
+//                     Fix FM RDS date: month was off by one (December showed as 00/next year)
+//                     DAB service list sorted A-Z, so service numbers no longer change on every tune
 ///////////////////////////////////////////////////////////
 #ifndef DABShield_h
 #define DABShield_h

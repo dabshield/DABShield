@@ -1,0 +1,28 @@
+<!-- Paste into the dabshield.com DABApp page (Google Sites: Insert > Embed > Embed code) -->
+<h2>DABApp Console</h2>
+<p><a href="https://www.avitresearch.co.uk/dabapp.html"><strong>Open the DABApp Console</strong></a></p>
+<p>The <strong>DABApp Console</strong> is a web page that gives the <code>DABApp</code> example sketch buttons, station lists and presets, while showing you every command it sends and every reply from your Arduino. It works with any board that runs DABApp, including the original Arduino UNO.</p>
+
+<h3>What you need</h3>
+<ul>
+  <li>An Arduino with a DAB Shield, running the <code>DABApp</code> example (File &gt; Examples &gt; DABShield &gt; DABApp).</li>
+  <li>Chrome or Edge on a Windows, Mac, Linux or ChromeOS computer. The page uses Web Serial to talk to your Arduino over USB.</li>
+</ul>
+
+<h3>Getting started</h3>
+<ol>
+  <li>Upload <code>DABApp</code> to your Arduino, then <strong>close the Serial Monitor</strong> &mdash; only one program can use the USB port at a time.</li>
+  <li>Open <a href="https://www.avitresearch.co.uk/dabapp.html">www.avitresearch.co.uk/dabapp.html</a> &mdash; or, without internet, <code>DABApp.html</code> from the DABApp example folder (in the Arduino IDE: Sketch &gt; Show Sketch Folder).</li>
+  <li>Press <strong>Connect</strong> and pick your Arduino's port. Next time the button says <strong>Reconnect</strong> and remembers the port.</li>
+  <li>Before uploading new code from the Arduino IDE, press <strong>Disconnect</strong>.</li>
+</ol>
+
+<h3>Two ways to use it</h3>
+<p><strong>Manual</strong> &mdash; for learning how DAB works and how DABApp's commands fit together. Buttons on the left send commands such as <code>scan</code>, <code>tune 29</code> and <code>service 4</code>; hover over a button to see the command it will send. The terminal on the right shows exactly what the Arduino sends back, just like the Serial Monitor, and you can type commands yourself.</p>
+<p><strong>Radio</strong> &mdash; use it like a radio. Now playing, station text and signal at the top; stations listed A&ndash;Z or grouped by multiplex, with a search box; six presets that can hold DAB or FM stations; and a small console strip along the bottom so you can still watch the commands go by. The page switches DABApp between DAB and FM for you, scans the first time, and remembers your stations, presets and volume in the browser.</p>
+
+<h3>How DAB tuning works</h3>
+<p>DAB stations are grouped into <em>multiplexes</em> (ensembles), each on one frequency block such as 12B. To play a station the radio first tunes to its multiplex (<code>tune 29</code> for block 12B) and then picks the station within it (<code>service 4</code>). The Console does both for you and shows each step in the terminal.</p>
+
+<h3>FM</h3>
+<p>The FM scan finds the frequencies of the stations you can receive. Each station's name (RDS) is filled in the first time you listen to it.</p>

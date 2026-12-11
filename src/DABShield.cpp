@@ -27,6 +27,9 @@
 // v2.0.6 27/02/2026 - Added End Command
 // v2.1.0 11/05/2026 - Added Slideshow
 // v2.1.3 25/06/2026 - Reduced the Polling rate
+// v2.1.6 11/12/2026 - Faster begin(): shorter reset waits, flash SPI clock 20 MHz (about 0.4s quicker)
+//                     Fix FM RDS date: month was off by one (December showed as 00/next year)
+//                     DAB service list sorted A-Z, so service numbers no longer change on every tune
 ///////////////////////////////////////////////////////////
 #include "DABShield.h"
 #include "Si468xROM.h"
@@ -518,6 +521,44 @@ uint32_t DAB::freq_khz(uint8_t index)
 }
 
 // DAB response parsing and status helpers
+
+// Compare two service labels, ignoring upper/lower case
+static int8_t label_compare(const char *a, const char *b)
+{
+	for (uint8_t i = 0; i < 16; i++)
+	{
+		char ca = a[i], cb = b[i];
+		if (ca >= 'a' && ca <= 'z') ca -= 32;
+		if (cb >= 'a' && cb <= 'z') cb -= 32;
+		if (ca != cb) return (ca < cb) ? -1 : 1;
+		if (ca == '\0') return 0;
+	}
+	return 0;
+}
+
+// Swap two services a byte at a time (no big temporary copy on the stack:
+// the UNO has very little RAM to spare while tuning)
+static void swap_services(DABService *a, DABService *b)
+{
+	uint8_t *pa = (uint8_t *)a, *pb = (uint8_t *)b;
+	for (uint8_t k = 0; k < sizeof(DABService); k++)
+	{
+		uint8_t t = pa[k]; pa[k] = pb[k]; pb[k] = t;
+	}
+}
+
+// Sort the service list A-Z by label (simple sort: at most 32 services)
+static void sort_services(DABService *list, uint8_t count)
+{
+	for (uint8_t i = 1; i < count; i++)
+	{
+		for (uint8_t j = i; j > 0 && label_compare(list[j - 1].Label, list[j].Label) > 0; j--)
+		{
+			swap_services(&list[j - 1], &list[j]);
+		}
+	}
+}
+
 static bool DAB_service_valid(void)
 {
 	si468x_dab_digrad_status();
@@ -610,6 +651,10 @@ void DAB::get_ensemble_info(void)
 				parse_service_list(first, &(spiBuf[5]), len);
 			}
 		}
+		// The chip lists the services starting wherever the broadcast's own list
+		// happened to be, so the order changed on every tune. Sort by name so
+		// service[n] is always the same station on a given multiplex.
+		sort_services(service, numberofservices);
 	}
 	else
 	{
@@ -687,21 +732,23 @@ static void si468x_end(void)
 // SI468x initialization and command transport
 static void si468x_reset(void)
 {
+	// v2.1.6: shorter waits (were 3 x 100ms). Bench tested reliable at 20/2/10ms;
+	// these leave a margin for the supply on other boards (e.g. the Pro).
 	digitalWrite(PwrEn, HIGH);
-	delay(100);	
+	delay(50);
 
 	digitalWrite(DABResetPin, LOW);  //Reset LOW
-	delay(100);
+	delay(10);
 	digitalWrite(DABResetPin, HIGH); //Reset HIGH
-	delay(100);
+	delay(20);
 
 	si468x_power_up();
 	si468x_load_init();
 	si468x_host_load();
 	si468x_load_init();
 
-	//Set SPI Clock to 10 MHz
-	si468x_flash_set_property(0x0001, 10000);
+	//Set the flash SPI Clock to 20 MHz (was 10 MHz) - firmware loads in about half the time
+	si468x_flash_set_property(0x0001, 20000);
 }
 
 static void si468x_init_dab()
@@ -1910,7 +1957,7 @@ uint16_t DAB::decode_rds_group(uint16_t blockA, uint16_t blockB, uint16_t blockC
 		//let <time.h> do the math
 		struct tm timeinfo = { 0 };
 		timeinfo.tm_year = Year - 1900;
-		timeinfo.tm_mon = Months;
+		timeinfo.tm_mon = Months - 1;		// tm_mon counts from 0 (January = 0)
 		timeinfo.tm_mday = Days;
 		timeinfo.tm_hour = Hours;
 		timeinfo.tm_min = Minutes + LocalOffset_minutes;
@@ -1918,7 +1965,7 @@ uint16_t DAB::decode_rds_group(uint16_t blockA, uint16_t blockB, uint16_t blockC
 		mktime(&timeinfo);
 
 		Year = timeinfo.tm_year + 1900;
-		Months = timeinfo.tm_mon;
+		Months = timeinfo.tm_mon + 1;		// back to 1-12
 		Days = timeinfo.tm_mday;
 		Hours = timeinfo.tm_hour;
 		Minutes = timeinfo.tm_min;

@@ -33,6 +33,11 @@
 *  Board Manager: esp32 by Espressife Systems (3.x)
 *  Board: WEMOS D1 R32
 *  Partition Scheme: No OTA (Large APP)
+ *
+ *  !!! IMPORTANT - Tools > Partition Scheme > "No OTA (Large APP)" !!!
+ *  This sketch is about 1.5MB, too big for the Default partition scheme (1.2MB).
+ *  If you see "Sketch too big" or "text section exceeds available space in board",
+ *  change the Partition Scheme as above and compile again.
  */
 
 //#define DFROBOT_DISPLAY   //(supplied 2022 - 23)

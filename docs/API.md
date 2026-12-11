@@ -28,7 +28,7 @@ Install **DABShield** from Arduino IDE Library Manager, or copy the `DABShield` 
 
 Examples are provided in the library's `examples` folder:
 
-- `DABApp` — serial-console DAB/FM example
+- `DABApp` — serial-console DAB/FM example. Open `DABApp.html` from its folder in Chrome or Edge for the DABApp Console: buttons, station lists and presets, with the commands shown in a terminal
 - `DABLCD` — character LCD radio
 - `DABSlideShow` — colour-display DAB slideshow example for ESP32
 - `HybridRadio` — colour-display and RadioDNS example for ESP32

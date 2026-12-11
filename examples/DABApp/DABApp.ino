@@ -14,6 +14,8 @@
 // v1.1 11/12/2020 - Added DAB Status, Mono and Mute
 // v1.2 01/11/2021 - Added DAB Service Type, Dab/Dab+
 // v2.0 27/02/2025 - Added Support for DAB Shield Pro
+// v2.1 11/12/2026 - Station text no longer mixes with the prompt, status fixes
+//                   (sample rate on UNO, quality %, kbps), works with DABApp.html (DABApp Console)
 ///////////////////////////////////////////////////////////
 
 /*********  DAB SHIELD V3.0 **********/
@@ -103,6 +105,7 @@ bool dabmode = true;
 DABTime dabtime;
 uint8_t vol = 63;
 uint8_t service = 0;
+bool serviceSelected = false;   // false after tune/scan until you pick a service
 uint8_t freq = 0;
 
 byte rxindex = 0;
@@ -114,7 +117,11 @@ void setup() {
   Serial.begin(115200);
   while(!Serial);
 
-  Serial.print(F("                    AVIT DAB 2017-20\n\n")); 
+  Serial.print(F("                    AVIT DAB 2017-26\n\n"));
+  Serial.print(F("Tip: for buttons, station lists and presets, use the DABApp Console:\n"));
+  Serial.print(F("     www.avitresearch.co.uk/dabapp.html in Chrome or Edge\n"));
+  Serial.print(F("     (or DABApp.html in this example's folder).\n"));
+  Serial.print(F("     Close the Serial Monitor first - only one program can use the port.\n\n"));
   
   //Enable SPI
 #ifdef DAB_SPI_BITBANG
@@ -150,8 +157,15 @@ void setup() {
   }
 }
 
+static void print_prompt(void);
+
 void ServiceData(void)
 {
+  // New station text can arrive while the prompt is waiting for you to type.
+  // Start a fresh line for it, then put the prompt (and anything you had
+  // already typed) back afterwards, so the two don't get mixed up.
+  Serial.print(F("\n"));
+
   if (dabmode == true)
   {
     Serial.print(Dab.ServiceData);
@@ -170,6 +184,9 @@ void ServiceData(void)
 	sprintf_P(statusstring, PSTR("%s\n"),Dab.ServiceData);
 	Serial.print(statusstring);
   }
+
+  print_prompt();
+  for (byte i = 0; i < rxindex; i++) Serial.print(rxdata[i]);
 }
 
 void loop() {
@@ -216,9 +233,11 @@ void loop() {
     {
       Serial.print(rxdata[rxindex]);
       rxindex++;
-      if (rxindex >= 32)
+      if (rxindex >= sizeof(rxdata) - 1)   // no room left: start again
       {
         rxindex = 0;
+        Serial.print(F("\nCommand too long\n"));
+        print_prompt();
       }
     }
   }
@@ -264,7 +283,7 @@ void Help_Menu(void)
   Serial.print(F("help                     - displays this menu\n"));
   if(Dab.Pro == true)
   {
-    Serial.print(F("spekaer <on/off/stereo>  - enable/disable/dual speaker config\n"));
+    Serial.print(F("speaker <on/off/stereo>  - enable/disable/dual speaker config\n"));
   Serial.print(F("bass <n>                 - set bass -12..0..12\n"));
   Serial.print(F("mid <n>                  - set mid -12..0..12\n"));
   Serial.print(F("treble <n>               - set treble -12..0..12\n"));
@@ -314,6 +333,7 @@ void process_command(char *command)
       {
         freq = (uint8_t)freq_index;
         service = 0;
+        serviceSelected = false;
         Dab.tune(freq);
         Ensemble_Info();
       }
@@ -349,6 +369,7 @@ void process_command(char *command)
         service_index < Dab.numberofservices && service_index < DAB_MAX_SERVICES)
     {
       service = (uint8_t)service_index;
+      serviceSelected = true;
       Dab.set_service(service);
       Serial.print(Dab.service[service].Label);
       Serial.print(F("\n"));
@@ -404,6 +425,7 @@ void process_command(char *command)
   {
     Dab.begin(0);
     dabmode = true;
+    serviceSelected = false;
     Help_Menu();
   }  
   else if (strcmp(cmd, "mono") == 0)
@@ -541,6 +563,7 @@ void DAB_scan(void)
   uint8_t freq_index;
   char freqstring[32];
 
+  serviceSelected = false;   // the scan retunes, so no service is playing afterwards
   for (freq_index = 0; freq_index < DAB_FREQS; freq_index++)
   {
     Serial.print(F("\nScanning Freq "));
@@ -560,15 +583,21 @@ void DAB_scan(void)
 void DAB_status(void)
 {
   char dabstring[64];
+  if (!serviceSelected)
+  {
+    Serial.print(F("No service selected - use  service <ID>  (see  info)\n"));
+    return;
+  }
   Dab.status();
   Serial.print(Dab.service[service].Label);
   Serial.print(F("\n"));
   //sprintf_P(dabstring,PSTR("PTY = %S (%d)\n"), pgm_read_word(&pty[Dab.pty]), Dab.pty);
   //Serial.print(dabstring); 
 
-  sprintf(dabstring,"Bit Rate = %d kHz, ", Dab.bitrate);
+  // %u (not %d): on the UNO %d only goes up to 32767, so 48000 Hz came out negative
+  sprintf(dabstring,"Bit Rate = %u kbps, ", Dab.bitrate);
   Serial.print(dabstring);
-  sprintf(dabstring,"Sample Rate = %d Hz, ", Dab.samplerate);
+  sprintf(dabstring,"Sample Rate = %u Hz, ", Dab.samplerate);
   Serial.print(dabstring); 
   //sprintf_P(dabstring,PSTR("Audio Mode = %S (%d)\n"), pgm_read_word(&audiomode[Dab.mode]), Dab.mode);
   //Serial.print(dabstring); 
@@ -576,9 +605,9 @@ void DAB_status(void)
   sprintf_P(dabstring, PSTR("Service Mode = %s\n"), Dab.dabplus == true ? PSTR("dab+") : PSTR("dab"));
   Serial.print(dabstring);
   
-  sprintf(dabstring,"RSSI = %d, SNR = %d, Quality = %d%, ", Dab.signalstrength, Dab.snr, Dab.quality);
-  Serial.print(dabstring); 
-  Serial.print(F("\n"));  
+  sprintf(dabstring,"RSSI = %d, SNR = %d, Quality = %d%%", Dab.signalstrength, Dab.snr, Dab.quality);
+  Serial.print(dabstring);
+  Serial.print(F("\n"));
 }
 
 void FM_status(void)

@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DABApp Console - DAB Shield</title>
+<!--
+  DABApp Console - AVIT Research Ltd
+  A friendly control panel for the DABApp example sketch (DABShield library).
+  Works with any board running DABApp, including the original Arduino UNO.
+
+  Every button just types a DABApp command for you, exactly as you would in
+  the Serial Monitor. The terminal on the right shows everything the Arduino
+  sends back, so you can see how it works.
+
+  Open this file in Chrome or Edge, press Connect and pick your Arduino's port.
+-->
+<style>
+:root{--orange:#e8730c;--bg:#f4f5f7;--card:#fff;--ink:#16202c;--muted:#6a7584;--line:#e2e6eb;--accent:#0b63ce;--accent-ink:#fff;--term:#0f1720;--term-ink:#d7e0ea;--tx:#7cc4ff;--prompt:#8b98a8;--good:#1f9d55;--warn:#d98a00;--bad:#d64545}
+@media (prefers-color-scheme:dark){:root{--bg:#0f141a;--card:#18202a;--ink:#e8edf2;--muted:#93a0ae;--line:#283341;--accent:#4c9bff;--accent-ink:#081422;--term:#0a0f15}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--card)}
+@media (max-width:860px){header{grid-template-columns:1fr;justify-items:center;text-align:center}}
+/* The big Manual | Radio switch in the middle of the top bar */
+.viewswitch{display:inline-flex;border:2px solid var(--orange);border-radius:12px;overflow:hidden}
+.viewswitch button{border:0;border-radius:0;padding:8px 20px;font-size:16px;font-weight:600;background:var(--card);color:var(--orange)}
+.viewswitch button + button{border-left:2px solid var(--orange)}
+.viewswitch button.on{background:var(--orange);color:#fff}
+.viewswitch button:hover:not(.on){background:rgba(232,115,12,.12)}
+header b{font-size:17px}
+header .muted{font-size:13px}
+.layout{display:grid;grid-template-columns:minmax(320px,440px) 1fr;gap:16px;padding:16px;height:calc(100vh - 58px)}
+@media (max-width:860px){.layout{grid-template-columns:1fr;height:auto}}
+.panel{overflow:auto;padding-right:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row+.row{margin-top:10px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:7px 12px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.list button{text-align:left;padding:7px 10px}
+.list small{display:block;color:var(--muted);font-size:11.5px}
+.list button.on small{color:inherit;opacity:.8}
+.listtools{display:flex;gap:8px;align-items:center;margin:8px 0 10px}
+.listtools .filter{flex:1;min-width:0;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)}
+.ghead{display:flex;align-items:baseline;gap:6px;width:100%;text-align:left;font-weight:600;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 4px;background:transparent}
+.ghead:first-child{border-top:0}
+.ghead small{color:var(--muted);font-weight:400;font-size:12.5px}
+.ghead .arrow{display:inline-block;width:1em;color:var(--muted)}
+.ghead + .list{margin-bottom:8px}
+.group{font-weight:600;margin:12px 2px 6px}
+.group:first-child{margin-top:4px}
+.group small{color:var(--muted);font-weight:400;font-size:12.5px;margin-left:6px}
+.sends{font:12px ui-monospace,Consolas,monospace;color:var(--muted);margin-top:8px;min-height:1.4em}
+.sends code{color:var(--accent)}
+input[type=range]{flex:1;accent-color:var(--accent)}
+input[type=number],select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.val{min-width:3em;text-align:right;color:var(--muted);font-size:13px}
+.label{width:4.2em;color:var(--muted);font-size:13px}
+.hint{color:var(--muted);font-size:13px;margin:6px 0 0}
+.now{font-size:15px;min-height:1.5em}
+.nowtitle{font-size:22px;font-weight:600;line-height:1.2;margin-bottom:4px}
+.nowtitle:empty{display:none}
+.sig{color:var(--muted);font-size:13px;margin-top:4px}
+.termwrap{display:flex;flex-direction:column;background:var(--term);border-radius:12px;overflow:hidden;min-height:420px}
+.termbar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;color:var(--term-ink);font-size:13px;border-bottom:1px solid #223041}
+.termbar button{background:transparent;color:var(--term-ink);border-color:#2b3a4d;padding:4px 10px;font-size:12px}
+#term{flex:1;margin:0;padding:12px;overflow:auto;color:var(--term-ink);font:13px/1.5 ui-monospace,Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-word}
+#term .p{color:var(--prompt)}
+#term .tx{color:var(--tx);font-weight:600}
+#term .note{color:#e7b75f}
+.typebar{display:flex;gap:8px;padding:10px;border-top:1px solid #223041}
+.typebar input{flex:1;font:13px ui-monospace,Consolas,monospace;padding:8px 10px;border-radius:8px;border:1px solid #2b3a4d;background:#0b121a;color:var(--term-ink)}
+.typebar button{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+[hidden]{display:none!important}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:6px 12px}
+.seg button.on{background:var(--accent);color:var(--accent-ink)}
+
+/* ---- Radio mode: a radio at the top, a short console strip at the bottom ---- */
+.radioview{max-width:820px;width:100%;margin:0 auto;overflow:auto}
+body.radio .layout{grid-template-columns:1fr;grid-template-rows:1fr auto}
+body.radio #controls{display:none}
+body:not(.radio) #radioview{display:none}
+body.radio .termwrap{min-height:0;height:190px;max-width:820px;width:100%;margin:0 auto}
+body.radio .termwrap.big{height:45vh}
+.r-now .ens{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.6px}
+.r-now h1{margin:4px 0 8px;font-size:30px;line-height:1.15}
+.r-now .dls{min-height:3em;font-size:17px}
+.r-now .sig{margin-top:10px}
+.r-vol{display:flex;align-items:center;gap:12px}
+.r-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.r-head h2{margin:0}
+.presets{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+@media (max-width:600px){.presets{grid-template-columns:repeat(3,1fr)}}
+#presets_m{grid-template-columns:repeat(3,1fr)}
+.presets button{padding:8px 6px;min-height:58px;text-align:center;line-height:1.2}
+.presets button small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.presets button.flash{outline:3px solid var(--warn);outline-offset:1px}
+.presets button.empty{border-style:dashed;color:var(--muted)}
+.presets button.on small{color:inherit;opacity:.8}
+.progress{height:6px;background:var(--line);border-radius:99px;overflow:hidden;margin:10px 0 4px}
+.progress div{height:100%;width:0;background:var(--accent);transition:width .4s}
+</style>
+</head>
+<body>
+<header>
+  <div><b>DABApp Console</b> <span class="muted">&middot; for the DABApp example sketch</span></div>
+  <div class="viewswitch" title="Manual: learn the commands. Radio: use it like a radio.">
+    <button id="viewmanual">&#128736; Manual</button><button id="viewradio">&#128251; Radio</button>
+  </div>
+  <div class="row" style="justify-content:flex-end">
+    <span class="muted" id="portinfo">Not connected</span><button id="otherport" hidden title="Pick a different port">Other port&hellip;</button><button class="primary" id="connect">Connect</button>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- ================= Radio mode ================= -->
+  <div class="radioview" id="radioview">
+    <section class="card r-now">
+      <div class="ens" id="r_ens">&nbsp;</div>
+      <h1 id="r_label">Press Connect</h1>
+      <div class="dls" id="r_dls"></div>
+      <div class="sig" id="r_sig"></div>
+    </section>
+    <section class="card">
+      <div class="presets" id="presets"></div>
+      <p class="hint" style="margin:8px 0 0">Click an empty preset to save what's playing. Right-click a preset to change or clear it.</p>
+    </section>
+    <section class="card">
+      <div class="r-vol">
+        <button id="r_mute" title="Mute">&#128266;</button>
+        <input type="range" id="r_vol" min="0" max="63" value="40" aria-label="Volume">
+        <span class="val" id="r_volval">40</span>
+      </div>
+    </section>
+    <section class="card" id="r_scanbox" hidden>
+      <b>Scanning for stations&hellip;</b>
+      <div class="progress"><div id="r_scanbar"></div></div>
+      <span class="hint" id="r_scantext"></span>
+    </section>
+    <section class="card">
+      <div class="r-head"><h2>Stations</h2><span class="row"><button id="r_scan">Scan DAB</button><button id="r_scanfm">Scan FM</button></span></div>
+      <div class="listtools">
+        <span class="seg"><button data-listview="az">A&ndash;Z</button><button data-listview="ens">Multiplex</button></span>
+        <input class="filter" id="r_filter" placeholder="Find a station" autocomplete="off">
+      </div>
+      <div id="r_stations"></div>
+    </section>
+  </div>
+
+  <!-- ================= Controls ================= -->
+  <div class="panel" id="controls">
+    <div class="card" id="nosupport" hidden>
+      <b>This page needs Chrome or Edge on a computer.</b>
+      <p class="hint">It uses Web Serial to talk to your Arduino over USB.</p>
+    </div>
+
+    <div class="card">
+      <h2>Mode</h2>
+      <div class="row">
+        <button data-cmd="dab" id="modedab">DAB</button>
+        <button data-cmd="fm" id="modefm">FM</button>
+        <button data-cmd="help">Help</button>
+      </div>
+      <div class="sends" data-for="mode"></div>
+    </div>
+
+    <!-- DAB controls -->
+    <div id="dabcontrols">
+      <div class="card">
+        <h2>1. Find multiplexes</h2>
+        <div class="row"><button data-cmd="scan" id="scanbtn">Scan all blocks</button><span class="hint" id="scanstate"></span></div>
+        <div class="list" id="ensembles" style="margin-top:10px"></div>
+        <div class="row" style="margin-top:10px">
+          <span class="label">Block</span>
+          <select id="block"></select>
+          <button id="tuneblock">Tune</button>
+        </div>
+        <div class="sends" data-for="dab1"></div>
+      </div>
+
+      <div class="card">
+        <h2>2. Pick a station</h2>
+        <div class="hint" id="enslabel">Tune to a multiplex first.</div>
+        <div class="listtools">
+          <span class="seg"><button data-listview="az">A&ndash;Z</button><button data-listview="ens">Multiplex</button></span>
+          <input class="filter" id="m_filter" placeholder="Find a station" autocomplete="off">
+        </div>
+        <div id="services"></div>
+        <div class="row" style="margin-top:10px">
+          <button data-cmd="info">Info</button>
+          <button data-cmd="status">Status</button>
+          <button data-cmd="time">Time</button>
+        </div>
+        <div class="sends" data-for="dab2"></div>
+      </div>
+    </div>
+
+    <!-- FM controls -->
+    <div id="fmcontrols" hidden>
+      <div class="card">
+        <h2>FM</h2>
+        <div class="row">
+          <button data-cmd="seek down">&#9664; Seek</button>
+          <button data-cmd="seek up">Seek &#9654;</button>
+          <button data-cmd="scan">Scan</button>
+          <button data-cmd="status">Status</button>
+        </div>
+        <div class="hint" id="fmscanstate"></div>
+        <div class="list" id="fmlist" style="margin-top:8px"></div>
+        <div class="row">
+          <span class="label">MHz</span>
+          <input type="number" id="fmfreq" min="87.5" max="107.9" step="0.1" value="88.0" style="width:6.5em">
+          <button id="fmtune">Tune</button>
+        </div>
+        <div class="sends" data-for="fm"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Now</h2>
+      <div class="nowtitle" id="nowtitle"></div>
+      <div class="now" id="nowtext">&nbsp;</div>
+      <div class="sig" id="sigtext"></div>
+      <div class="presets" id="presets_m" style="margin-top:12px"></div>
+      <p class="hint">Presets: click an empty one to save what's playing, right-click to change.</p>
+    </div>
+
+    <div class="card">
+      <h2>Audio</h2>
+      <div class="row"><span class="label">Volume</span><input type="range" id="volume" min="0" max="63" value="63"><span class="val" id="volval">63</span></div>
+      <div class="row">
+        <span class="label">Mute</span>
+        <button data-cmd="mute off">Off</button><button data-cmd="mute on">On</button>
+        <button data-cmd="mute left">Left</button><button data-cmd="mute right">Right</button>
+      </div>
+      <div class="row"><span class="label">Sound</span><button data-cmd="mono">Mono</button><button data-cmd="stereo">Stereo</button></div>
+      <div class="sends" data-for="audio"></div>
+    </div>
+
+    <!-- Only shown if the help menu lists tone controls (DAB Shield Pro) -->
+    <div class="card" id="procard" hidden>
+      <h2>Tone (DAB Shield Pro)</h2>
+      <div class="row"><span class="label">Bass</span><input type="range" min="-12" max="12" value="0" data-tone="bass"><span class="val">0</span></div>
+      <div class="row"><span class="label">Mid</span><input type="range" min="-12" max="12" value="0" data-tone="mid"><span class="val">0</span></div>
+      <div class="row"><span class="label">Treble</span><input type="range" min="-12" max="12" value="0" data-tone="treble"><span class="val">0</span></div>
+      <div class="row"><span class="label">Speaker</span><button data-cmd="speaker off">Off</button><button data-cmd="speaker on">On</button><button data-cmd="speaker stereo">Stereo</button></div>
+      <div class="sends" data-for="pro"></div>
+    </div>
+  </div>
+
+  <!-- ================= Terminal ================= -->
+  <div class="termwrap">
+    <div class="termbar"><span>Terminal &mdash; what the Arduino sends back</span><span class="row"><label><input type="checkbox" id="follow" checked> follow</label><button id="termsize" title="Make the console bigger or smaller">Bigger</button><button id="clear">Clear</button></span></div>
+    <pre id="term"></pre>
+    <div class="typebar">
+      <input id="typed" placeholder="Type a command, e.g.  help   (Enter to send, &uarr; for history)" autocomplete="off" spellcheck="false">
+      <button id="send">Send</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===================================================================
+//  Talking to the Arduino (Web Serial)
+// ===================================================================
+let port = null, writer = null;
+let lastPort = null;          // the port we used last time (if the browser still allows it)
+let lostWhileConnected = false; // the cable came out while we were connected: reconnect when it's back
+
+// Chrome remembers ports you've allowed. Find the one we used last time,
+// by its USB maker and product numbers.
+async function findLastPort() {
+  if (!("serial" in navigator)) return null;
+  const ports = await navigator.serial.getPorts();
+  const saved = JSON.parse(localStorage.getItem("dabappPort") || "null");
+  const same = p => { const i = p.getInfo(); return saved && i.usbVendorId === saved.usbVendorId && i.usbProductId === saved.usbProductId; };
+  return ports.find(same) || (ports.length === 1 ? ports[0] : null);
+}
+
+// choose = true shows the browser's port list; otherwise use the last port
+async function connect(choose) {
+  let p = choose ? null : (lastPort || await findLastPort());
+  try {
+    if (!p) p = await navigator.serial.requestPort();
+    await p.open({ baudRate: 115200 });   // DABApp uses 115200 baud
+  } catch (e) {
+    if (e.name !== "NotFoundError") note("Couldn't open the port - another program is probably using it. Close the Arduino IDE's Serial Monitor (or any other serial program) and press Connect again.");
+    return;
+  }
+  port = lastPort = p;
+  lostWhileConnected = false;
+  localStorage.setItem("dabappPort", JSON.stringify(p.getInfo()));
+  writer = port.writable.getWriter();
+  setConnected(true);
+  note("Connected. (An UNO R3 restarts when you connect - wait for the help menu.)");
+  readLoop();
+  // Boards that don't restart on connect won't show the menu, so ask for it
+  sawMenu = false;
+  setTimeout(() => { if (!sawMenu) send("help"); }, 3000);
+  // When the menu and prompt have arrived, DABApp is ready
+  if (await waitForPrompt("PartNo", 15000)) whenReady();
+}
+
+let reader = null, pipe = null;
+async function readLoop() {
+  const decoder = new TextDecoderStream();
+  pipe = port.readable.pipeTo(decoder.writable).catch(() => {});
+  reader = decoder.readable.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      received(value);
+    }
+  } catch (e) { /* unplugged */ }
+  if (port && !closing) { lostWhileConnected = true; note("Lost the connection - plug the board back in and it will reconnect."); }
+  setConnected(false);
+}
+let closing = false;   // true while Disconnect is closing the port
+
+// Send one command, just like typing it and pressing Enter
+async function send(command) {
+  if (!writer) { note("Press Connect first."); return; }
+  showSends(command);
+  await writer.write(new TextEncoder().encode(command + "\n"));
+}
+
+// DABApp shows "DAB>" (or "FM>") when it's finished and ready for the next
+// command. waitForPrompt() waits for that, so we can send commands in order.
+// "after" is the start of a line that must arrive first (e.g. "Ensemble Freq"),
+// so an old prompt already on the screen doesn't count.
+let promptWaiters = [];
+function waitForPrompt(after, timeoutMs) {
+  return new Promise(resolve => {
+    const w = { resolve, after, armed: !after };
+    promptWaiters.push(w);
+    setTimeout(() => { promptWaiters = promptWaiters.filter(x => x !== w); resolve(false); }, timeoutMs);
+  });
+}
+function lineSeen(line) {
+  promptWaiters.forEach(w => { if (w.after && line.startsWith(w.after)) w.armed = true; });
+}
+function promptSeen() {
+  const ready = promptWaiters.filter(w => w.armed);
+  promptWaiters = promptWaiters.filter(w => !w.armed);
+  ready.forEach(w => w.resolve(true));
+}
+
+function setConnected(on) {
+  if (!on) { writer = null; port = null; }
+  showConnectButton();
+}
+function showConnectButton() {
+  const on = !!writer;
+  $("connect").textContent = on ? "Disconnect" : (lastPort ? "Reconnect" : "Connect");
+  $("otherport").hidden = on || !lastPort;
+  $("portinfo").textContent = on ? "Connected" : "Not connected";
+}
+
+$("connect").onclick = async () => {
+  if (port) {   // Disconnect: let go of the port so the Arduino IDE can use it
+    // keep our own hold on the port and writer: stopping the reader tidies up
+    // the shared ones, and the port must still be closed after that
+    const p = port, w = writer;
+    lostWhileConnected = false;
+    closing = true;
+    try { await reader.cancel(); } catch (e) {}
+    try { await pipe; } catch (e) {}
+    try { w.releaseLock(); } catch (e) {}
+    try { await p.close(); } catch (e) { note("Couldn't close the port (" + e.message + ") - close this tab to free it."); }
+    closing = false;
+    setConnected(false);
+    note("Disconnected - you can upload new code now.");
+    return;
+  }
+  connect(false);
+};
+$("otherport").onclick = () => connect(true);
+
+// Plugged back in after being pulled out while connected? Reconnect by ourselves.
+// (Not after Disconnect or a page reload - otherwise we'd grab the port while
+// the Arduino IDE is uploading, because uploading resets the board.)
+if ("serial" in navigator) {
+  navigator.serial.addEventListener("connect", e => {
+    if (!port && lostWhileConnected && e.target === lastPort) { note("Board plugged in - reconnecting."); setTimeout(() => connect(false), 1000); }
+  });
+}
+findLastPort().then(p => { lastPort = p; showConnectButton(); });
+
+// ===================================================================
+//  The terminal
+// ===================================================================
+const term = $("term");
+let partial = "";       // text of the line still arriving
+let partialNode = null; // where it's shown
+
+function received(text) {
+  // DABApp sends "\n" at line ends. Show whole lines with colours,
+  // and the unfinished line (e.g. the "DAB>" prompt) as plain text.
+  partial += text;
+  let end;
+  while ((end = partial.indexOf("\n")) >= 0) {
+    const line = partial.slice(0, end).replace(/\r/g, "");
+    partial = partial.slice(end + 1);
+    finishLine(line);
+    lineSeen(line);
+    understand(line);
+  }
+  if (!partialNode) { partialNode = document.createElement("span"); term.appendChild(partialNode); }
+  partialNode.textContent = partial;
+  if (/^(DAB>|FM>)$/.test(partial)) {   // ready for the next command
+    if (fmScanning) fmScanDone();
+    promptSeen();
+  }
+  if ($("follow").checked) term.scrollTop = term.scrollHeight;
+}
+
+function finishLine(line) {
+  if (partialNode) { partialNode.remove(); partialNode = null; }
+  const el = document.createElement("span");
+  // "DAB>tune 29"  ->  grey prompt, blue command (DABApp echoes what you type)
+  const m = line.match(/^(DAB>|FM>)(.*)$/);
+  if (m) {
+    el.innerHTML = `<span class="p">${esc(m[1])}</span><span class="tx">${esc(m[2])}</span>`;
+  } else {
+    el.textContent = line;
+  }
+  term.appendChild(el);
+  term.appendChild(document.createTextNode("\n"));
+}
+
+function note(text) {   // a message from this page (not from the Arduino)
+  const el = document.createElement("span");
+  el.className = "note";
+  el.textContent = "-- " + text + "\n";
+  term.appendChild(el);
+  term.scrollTop = term.scrollHeight;
+}
+
+$("clear").onclick = () => { term.textContent = ""; partialNode = null; };
+
+// Typing commands yourself
+const history = []; let histPos = 0;
+function sendTyped() {
+  const c = $("typed").value.trim();
+  if (!c) return;
+  history.push(c); histPos = history.length;
+  $("typed").value = "";
+  send(c);
+}
+$("send").onclick = sendTyped;
+$("typed").onkeydown = e => {
+  if (e.key === "Enter") sendTyped();
+  else if (e.key === "ArrowUp" && histPos > 0) { $("typed").value = history[--histPos]; e.preventDefault(); }
+  else if (e.key === "ArrowDown") { histPos = Math.min(history.length, histPos + 1); $("typed").value = history[histPos] || ""; }
+};
+
+// ===================================================================
+//  Reading DABApp's replies, so the buttons can follow along
+// ===================================================================
+const CH=["5A","5B","5C","5D","6A","6B","6C","6D","7A","7B","7C","7D","8A","8B","8C","8D","9A","9B","9C","9D","10A","10B","10C","10D","11A","11B","11C","11D","12A","12B","12C","12D","13A","13B","13C","13D","13E","13F"];
+let sawMenu = false, mode = "dab";
+let ensembles = {};     // block number -> multiplex name (from scans)
+let stationsByBlock = {};  // block number -> its stations, as DABApp numbers them
+let block = -1;         // the multiplex whose list we're reading
+let tunedBlock = -1;    // the block the radio is tuned to right now
+let playing = null;     // { b, label } of the station we picked
+let busy = false, pendingEnsemble = false, inServices = false, scanning = false;
+
+function understand(line) {
+  // The help menu tells us DAB or FM mode, and whether it's a Pro
+  if (line.includes("HELP")) { sawMenu = true; $("procard").hidden = true; }
+  if (line.startsWith("scan ") && line.includes("DAB ensembles")) setMode("dab");
+  if (line.startsWith("dab ") && line.includes("DAB Mode")) setMode("fm");
+  if (line.startsWith("bass <n>")) $("procard").hidden = false;
+
+  // "Scanning Freq 29	 225.648 MHz"
+  let m = line.match(/^Scanning Freq (\d+)/);
+  if (m) {
+    const b = +m[1];
+    if (b === 0) { ensembles = {}; stationsByBlock = {}; drawEnsembles(); drawServices(); }  // a fresh scan
+    scanning = true; tunedBlock = b; playing = null;   // a scan retunes the radio
+    $("scanstate").textContent = `Scanning ${CH[b]}…`;
+    $("r_scanbox").hidden = false;
+    $("r_scanbar").style.width = Math.round(100 * (b + 1) / CH.length) + "%";
+    $("r_scantext").textContent = `Block ${CH[b]} · ${Object.keys(ensembles).length} multiplex(es) found`;
+    $("r_label").textContent = "Scanning…"; $("r_ens").innerHTML = "&nbsp;"; setNow("");
+    if (b === CH.length - 1) setTimeout(scanDone, 4000);
+    return;
+  }
+
+  // "Ensemble Freq 29	 225.648 MHz" then the multiplex name on the next line
+  m = line.match(/^Ensemble Freq (\d+)/);
+  if (m) {
+    block = tunedBlock = +m[1];
+    stationsByBlock[block] = [];
+    if (playing && playing.b !== block) playing = null;
+    pendingEnsemble = true; inServices = false; $("block").value = block;
+    return;
+  }
+  if (pendingEnsemble && line.trim()) {
+    pendingEnsemble = false;
+    ensembles[block] = line.trim();
+    drawEnsembles(); drawServices();
+    return;
+  }
+  // The station list: "ID	Name", a blank line, then one line per station,
+  // then a blank line at the end
+  if (line.startsWith("ID\tName")) { inServices = true; return; }
+
+  // "3:	BBC Radio 4	 dab+"
+  m = line.match(/^(\d+):\t(.*?)(?:\t\s*(dab\+?|data))?\s*$/);
+  if (inServices && m) {
+    stationsByBlock[block][+m[1]] = { label: m[2].trim(), kind: m[3] || "" };
+    drawServices();
+    return;
+  }
+  // a blank line after some stations (or the next prompt) ends the list
+  if (inServices && ((!line.trim() && stationsByBlock[block].length) || /^(DAB>|FM>)/.test(line))) { inServices = false; return; }
+
+  // Status: "RSSI = 54, SNR = 8, Quality = 100%"
+  // FM scan: DABApp seeks up the band and prints a "Freq =" line for each station
+  if (line === "FM>scan") { fmScanning = true; fmFound = []; $("fmscanstate").textContent = "Scanning FM…"; return; }
+
+  // FM: "Freq =  88.1 MHz : RSSI = 37, SNR = 31"  (frequency and signal on one line)
+  m = line.match(/^Freq = +([\d.]+) MHz/);
+  if (m && fmScanning) {
+    if (!fmFound.includes(m[1])) fmFound.push(m[1]);
+    $("fmscanstate").textContent = `Scanning FM… ${m[1]} MHz (${fmFound.length} found)`;
+    return;
+  }
+  if (m && m[1] !== fmFreq) {
+    fmFreq = m[1]; fmName = "";
+    current = { type: "fm", f: m[1] };   // seek, tune or a preset: this is what's playing
+    $("fmfreq").value = m[1];
+    setTitle(`FM ${m[1]} MHz`, "FM");
+    setNow("");
+  }
+  m = line.match(/RSSI = (-?\d+), SNR = (-?\d+)(?:, Quality = (\d+))?/);
+  if (m) {
+    const t = `RSSI ${m[1]} dBµV · SNR ${m[2]} dB` + (m[3] ? ` · Quality ${m[3]}%` : "");
+    $("sigtext").textContent = t; $("r_sig").textContent = t;
+    return;
+  }
+  if (line.startsWith("ECC:")) return;
+
+  // FM station name and text (RDS) come as
+  //   "11/12/2026 14:21 BBC R2   Now Playing: ..."
+  //    date       time  name (8 letters) then the radio text
+  m = line.match(/^\d\d\/\d\d\/\d{4} \d\d:\d\d (.*)$/);
+  if (m) {
+    const name = m[1].slice(0, 8).trim(), text = m[1].slice(9).trim();
+    if (name && name !== fmName) {
+      fmName = name; setTitle(name, `FM ${fmFreq} MHz`);
+      // remember the name for this frequency (the scan only finds frequencies)
+      if (fmFreq && fmStations[fmFreq] !== name) { fmStations[fmFreq] = name; saveStations(); drawServices(); }
+    }
+    if (text) setNow(text);
+    return;
+  }
+
+  // Anything else that isn't a prompt, menu or reply is station text (DLS)
+  const label = line.trim();
+  if (playing && label === playing.label) return;   // DABApp repeating the station name
+  if (!/^(DAB>|FM>)|^_+$|^\s|^\d+:\t|^\d\d\/\d\d\/|^(PartNo|Firmware|HELP|Bit Rate|Scanning|Services|Missing|Unknown|Service index|DAB frequency|Freq not|ECC|Initialising|No service|Command too|Tip:|AVIT DAB)/.test(line)
+      && label.length > 3 && !line.includes(" - ")) {
+    setNow(label);
+  }
+}
+
+// The station name (big) and the line above it, in both views
+let fmFreq = "", fmName = "";
+let fmStations = {};          // "88.1" -> RDS name ("" until we've heard it)
+let fmScanning = false, fmFound = [];
+
+// FM scan finished (DABApp shows the prompt again): keep names we already know
+function fmScanDone() {
+  fmScanning = false;
+  const old = fmStations;
+  fmStations = {};
+  fmFound.forEach(f => fmStations[f] = old[f] || "");
+  $("fmscanstate").textContent = fmFound.length ? `${fmFound.length} stations found` : "No FM stations found";
+  saveStations();
+  drawServices();
+}
+function setTitle(name, above) {
+  $("nowtitle").textContent = name;
+  $("r_label").textContent = name || "Pick a station";
+  $("r_ens").textContent = above || " ";
+}
+
+// The station text, in both views
+function setNow(text) {
+  $("nowtext").textContent = text || "\u00a0";
+  $("r_dls").textContent = text;
+}
+
+function scanDone() {
+  if (!scanning) return;
+  scanning = false;
+  $("scanstate").textContent = Object.keys(ensembles).length ? "Done - pick a multiplex:" : "Done - no multiplexes found";
+  $("r_scanbox").hidden = true;
+  $("r_label").textContent = Object.keys(ensembles).length ? "Pick a station" : "No stations found";
+  if (!Object.keys(ensembles).length) setNow("Check the aerial, then press Scan again.");
+  saveStations();
+  drawServices();
+}
+
+function setMode(m) {
+  if (m !== mode) { fmFreq = ""; fmName = ""; setTitle("", ""); setNow(""); }
+  mode = m;
+  $("dabcontrols").hidden = m !== "dab";
+  $("fmcontrols").hidden = m !== "fm";
+  $("modedab").classList.toggle("on", m === "dab");
+  $("modefm").classList.toggle("on", m === "fm");
+}
+
+function drawEnsembles() {
+  const box = $("ensembles"); box.innerHTML = "";
+  for (const b of Object.keys(ensembles).map(Number).sort((a, c) => a - c)) {
+    const btn = document.createElement("button");
+    btn.className = b === block ? "on" : "";
+    btn.innerHTML = `${esc(ensembles[b])}<small>${CH[b]} · tune ${b}</small>`;
+    btn.onclick = () => send("tune " + b);
+    btn.onmouseenter = () => showSends("tune " + b);
+    box.appendChild(btn);
+  }
+}
+
+// The stations of every multiplex we know, grouped under its name
+// (drawn in both the Manual and the Radio view)
+function drawServices() {
+  const blocks = Object.keys(stationsByBlock).map(Number).filter(b => stationsByBlock[b].length).sort((a, c) => a - c);
+  $("enslabel").textContent = blocks.length ? "Click a station. If it's on another multiplex, the page tunes there first." : "Tune to a multiplex (or Scan) first.";
+  drawStationBox($("services"), false, $("m_filter").value);     // Manual: DAB only (FM has its own card)
+  drawStationBox($("r_stations"), true, $("r_filter").value);    // Radio: DAB and FM
+
+  // FM card in Manual mode
+  $("fmlist").innerHTML = "";
+  drawFMList($("fmlist"));
+  if (!blocks.length && !Object.keys(fmStations).length) $("r_stations").innerHTML = '<p class="hint">No stations yet - press Scan DAB or Scan FM.</p>';
+  drawPresets();
+}
+
+// ---- The station list: A-Z, or by multiplex with groups you can open and close
+let listView = localStorage.getItem("dabappList") || "ens";
+let openGroups = new Set(JSON.parse(localStorage.getItem("dabappOpen") || "[]"));   // e.g. "29", "fm"
+
+function setListView(v) {
+  listView = v;
+  localStorage.setItem("dabappList", v);
+  document.querySelectorAll("[data-listview]").forEach(b => b.classList.toggle("on", b.dataset.listview === v));
+  drawServices();
+}
+
+function toggleGroup(key) {
+  openGroups.has(key) ? openGroups.delete(key) : openGroups.add(key);
+  localStorage.setItem("dabappOpen", JSON.stringify([...openGroups]));
+  drawServices();
+}
+
+// One button for a DAB station or an FM station
+function stationButton(item, where) {
+  const btn = document.createElement("button");
+  if (item.type === "dab") {
+    const { b, i, s } = item;
+    btn.disabled = s.kind === "data";             // data services can't be played
+    btn.className = current && current.type === "dab" && current.b === b && current.label === s.label ? "on" : "";
+    btn.innerHTML = `${esc(s.label)}<small>${esc(where ? `${ensembles[b] || ""} · ${CH[b]}` : s.kind || "")}</small>`;
+    const cmds = b === tunedBlock && mode === "dab" ? `service ${i}` : `tune ${b}, then service ${i}`;
+    btn.onclick = () => playStation(b, s.label);
+    btn.onmouseenter = () => showSends(cmds, btn);
+  } else {
+    const f = item.f;
+    btn.className = current && current.type === "fm" && current.f === f ? "on" : "";
+    btn.innerHTML = `${esc(fmStations[f] || f + " MHz")}<small>${fmStations[f] ? "FM " + f : "FM"}</small>`;
+    btn.onclick = () => playFM(f);
+    btn.onmouseenter = () => showSends(`tune ${Math.round(parseFloat(f) * 1000)}`, btn);
+  }
+  return btn;
+}
+
+function drawStationBox(box, withFM, filter) {
+  box.innerHTML = "";
+  filter = (filter || "").trim().toLowerCase();
+
+  // Everything we know, as one list
+  const items = [];
+  Object.keys(stationsByBlock).map(Number).sort((a, c) => a - c).forEach(b =>
+    stationsByBlock[b].forEach((s, i) => { if (s) items.push({ type: "dab", b, i, s, name: s.label, group: String(b) }); }));
+  if (withFM) Object.keys(fmStations).sort((a, c) => parseFloat(a) - parseFloat(c)).forEach(f =>
+    items.push({ type: "fm", f, name: fmStations[f] || f + " MHz", group: "fm" }));
+  const shown = items.filter(it => !filter || it.name.toLowerCase().includes(filter));
+
+  const grid = () => { const g = document.createElement("div"); g.className = "list"; box.appendChild(g); return g; };
+
+  // A-Z (or searching): one list, each station saying where it is
+  if (listView === "az" || filter) {
+    const g = grid();
+    shown.filter(it => !(it.type === "dab" && it.s.kind === "data"))
+         .sort((a, c) => a.name.localeCompare(c.name))
+         .forEach(it => g.appendChild(stationButton(it, true)));
+    if (!g.children.length && items.length) box.innerHTML = '<p class="hint">No station matches.</p>';
+    return;
+  }
+
+  // By multiplex: a heading with an arrow for each group
+  const groups = [...new Set(shown.map(it => it.group))];
+  for (const key of groups) {
+    const members = shown.filter(it => it.group === key);
+    const hasCurrent = current && (key === "fm" ? current.type === "fm" : current.type === "dab" && String(current.b) === key);
+    const open = openGroups.has(key) || hasCurrent || groups.length === 1;
+    const head = document.createElement("button");
+    head.className = "ghead";
+    const title = key === "fm" ? "FM" : (ensembles[key] || "Multiplex");
+    const sub = key === "fm" ? "names appear once you've listened" : CH[key] + (+key === tunedBlock && mode === "dab" ? " · tuned" : "");
+    head.innerHTML = `<span class="arrow">${open ? "&#9662;" : "&#9656;"}</span>${esc(title)} <small>${esc(sub)} · ${members.length} station${members.length == 1 ? "" : "s"}</small>`;
+    head.onclick = () => toggleGroup(key);
+    box.appendChild(head);
+    if (open) { const g = grid(); members.forEach(it => g.appendChild(stationButton(it, false))); }
+  }
+}
+
+// Play a station. DAB stations live inside a multiplex, so the radio has to
+// be tuned to the right multiplex (tune <block>) before picking the station
+// (service <number>).
+async function playStation(b, label) {
+  if (!writer) { tell("Press Connect first."); return; }
+  if (isBusy()) return;
+  busy = true;
+  if (!await ensureMode("dab")) { busy = false; return; }
+  if (b !== tunedBlock) {
+    send("tune " + b);
+    // wait until DABApp has listed the multiplex's stations and shown the prompt
+    if (!await waitForPrompt("Ensemble Freq", 15000)) { note("No answer to tune - try again."); busy = false; return; }
+  }
+  // look the station up by name: its number can change after a retune
+  const i = (stationsByBlock[b] || []).findIndex(s => s && s.label === label);
+  if (i < 0) { note(`${label} wasn't on that multiplex this time - try Scan.`); busy = false; return; }
+  playing = { b, label };
+  current = { type: "dab", b, label };
+  send("service " + i);
+  setNow("");
+  setTitle(label, `${ensembles[b] || ""} · ${CH[b]}`);
+  localStorage.setItem("dabappPlaying", JSON.stringify(current));
+  drawServices();
+  busy = false;
+  if (view === "radio") setTimeout(() => { if (!busy) send("status"); }, 1500);
+}
+
+// DABApp is either in DAB or FM mode. Switch if we need to: the "fm" and
+// "dab" commands restart the radio chip and show the help menu again.
+async function ensureMode(m) {
+  if (mode === m) return true;
+  send(m);
+  const ok = await waitForPrompt("PartNo", 15000);
+  if (!ok) { note(`No answer to ${m} - try again.`); return false; }
+  setMode(m);
+  tunedBlock = -1;
+  playing = null;
+  return true;
+}
+
+// Play an FM station. DABApp's tune takes kHz: 88.1 MHz -> tune 88100
+async function playFM(freq) {
+  if (!writer) { tell("Press Connect first."); return; }
+  if (isBusy()) return;
+  busy = true;
+  if (!await ensureMode("fm")) { busy = false; return; }
+  send("tune " + Math.round(parseFloat(freq) * 1000));
+  await waitForPrompt("Freq", 8000);
+  current = { type: "fm", f: freq };
+  localStorage.setItem("dabappPlaying", JSON.stringify(current));
+  setTitle(fmStations[freq] || `FM ${freq} MHz`, `FM ${freq} MHz`);
+  drawServices();
+  busy = false;
+}
+
+// FM stations as buttons (the name appears once we've heard its RDS)
+function drawFMList(box) {
+  const freqs = Object.keys(fmStations).sort((a, c) => parseFloat(a) - parseFloat(c));
+  for (const f of freqs) {
+    const btn = document.createElement("button");
+    btn.className = current && current.type === "fm" && current.f === f ? "on" : "";
+    btn.innerHTML = `${esc(fmStations[f] || f + " MHz")}<small>${fmStations[f] ? f + " MHz" : "FM"}</small>`;
+    btn.onclick = () => playFM(f);
+    btn.onmouseenter = () => showSends(`tune ${Math.round(parseFloat(f) * 1000)}`, btn);
+    box.appendChild(btn);
+  }
+  return freqs.length;
+}
+
+// ===================================================================
+//  Presets: six buttons, each remembers a DAB or FM station
+// ===================================================================
+let current = null;   // what's playing: { type:"dab", b, label } or { type:"fm", f }
+let presets = JSON.parse(localStorage.getItem("dabappPresets") || "[null,null,null,null,null,null]");
+
+function presetName(p) {
+  return p.type === "dab" ? p.label : (fmStations[p.f] || `FM ${p.f}`);
+}
+
+function drawPresets() {
+  drawPresetButtons($("presets"));      // Radio view
+  drawPresetButtons($("presets_m"));    // Manual view
+}
+
+function drawPresetButtons(box) {
+  box.innerHTML = "";
+  presets.forEach((p, i) => {
+    const btn = document.createElement("button");
+    if (!p) {
+      btn.className = "empty";
+      btn.innerHTML = `${i + 1}<small>empty</small>`;
+      btn.title = "Click to save what's playing";
+    } else {
+      const on = current && current.type === p.type && (p.type === "dab" ? current.label === p.label : current.f === p.f);
+      btn.className = on ? "on" : "";
+      btn.innerHTML = `${esc(presetName(p))}<small>${i + 1} · ${p.type === "dab" ? "DAB" : "FM " + p.f}</small>`;
+    }
+    btn.onclick = () => {
+      if (p) { p.type === "dab" ? playStation(p.b, p.label) : playFM(p.f); }
+      else savePreset(i);
+    };
+    btn.oncontextmenu = e => {
+      e.preventDefault();
+      if (!p) { savePreset(i); return; }
+      if (current && confirm(`Replace preset ${i + 1} (${presetName(p)}) with what's playing now?`)) savePreset(i);
+      else if (confirm(`Clear preset ${i + 1} (${presetName(p)})?`)) { presets[i] = null; storePresets(); }
+    };
+    box.appendChild(btn);
+  });
+}
+
+// Same station? (DAB: same multiplex and name; FM: same frequency)
+function sameStation(a, b) {
+  return a && b && a.type === b.type && (a.type === "dab" ? a.b === b.b && a.label === b.label : a.f === b.f);
+}
+
+function savePreset(i) {
+  if (!current) { tell("Play a station first, then click an empty preset to save it."); return; }
+  const already = presets.findIndex((p, k) => k !== i && sameStation(p, current));
+  if (already >= 0) {
+    tell(`${presetName(current)} is already preset ${already + 1}.`);
+    document.querySelectorAll(".presets").forEach(box => {
+      const btn = box.children[already];
+      if (btn) { btn.classList.add("flash"); setTimeout(() => btn.classList.remove("flash"), 1200); }
+    });
+    return;
+  }
+  presets[i] = { ...current };
+  storePresets();
+}
+function storePresets() { localStorage.setItem("dabappPresets", JSON.stringify(presets)); drawPresets(); }
+
+// ===================================================================
+//  Radio mode: it scans, remembers stations and keeps the display up to date
+// ===================================================================
+let view = localStorage.getItem("dabappView") || "manual";
+let muted = false;
+
+function setView(v) {
+  view = v;
+  localStorage.setItem("dabappView", v);
+  document.body.classList.toggle("radio", v === "radio");
+  $("viewmanual").classList.toggle("on", v === "manual");
+  $("viewradio").classList.toggle("on", v === "radio");
+  $("termsize").hidden = v !== "radio";
+  term.scrollTop = term.scrollHeight;
+}
+$("viewmanual").onclick = () => setView("manual");
+$("viewradio").onclick = () => setView("radio");   // just changes the view - no scanning
+$("termsize").onclick = () => { const t = document.querySelector(".termwrap"); t.classList.toggle("big"); $("termsize").textContent = t.classList.contains("big") ? "Smaller" : "Bigger"; };
+
+// Remember the station list in this browser, so we don't scan every time
+function saveStations() {
+  localStorage.setItem("dabappStations", JSON.stringify({ ensembles, stationsByBlock, fmStations }));
+}
+function loadStations() {
+  try {
+    const d = JSON.parse(localStorage.getItem("dabappStations") || "null");
+    if (d) { ensembles = d.ensembles || {}; stationsByBlock = d.stationsByBlock || {}; fmStations = d.fmStations || {}; }
+  } catch (e) {}
+  drawEnsembles(); drawServices();
+}
+
+// Scan, waiting until DABApp has tried every block
+async function runScan() {
+  if (!writer) { tell("Press Connect first."); return; }
+  if (isBusy()) return;
+  if (Object.keys(stationsByBlock).length && !confirm("Scan all DAB blocks again? This takes about a minute.")) return;
+  busy = true;
+  // "scan" means an FM scan when DABApp is in FM mode, so switch to DAB first
+  if (await ensureMode("dab")) {
+    send("scan");
+    await waitForPrompt("Scanning Freq " + (CH.length - 1), 180000);
+    scanDone();
+  }
+  busy = false;
+}
+
+// Tell the user something on the display (and in the console)
+function tell(text) {
+  note(text);
+  setNow(text);
+}
+
+// While the page is waiting for DABApp, say so (don't just ignore clicks)
+function isBusy() {
+  if (busy || scanning || fmScanning) { tell("Busy - waiting for the radio to finish…"); return true; }
+  return false;
+}
+$("r_scan").onclick = runScan;
+
+// Called once DABApp has started and shown its menu
+async function whenReady() {
+  tunedBlock = -1;        // we don't know what it's tuned to
+  if (view !== "radio") return;
+  const v = localStorage.getItem("dabappVol");
+  if (v !== null) { send("volume " + v); await waitForPrompt(null, 2000); }
+  // First time (nothing saved at all): scan the band the radio is already in
+  if (!Object.keys(stationsByBlock).length && !Object.keys(fmStations).length) {
+    mode === "fm" ? runFMScan() : runScan();
+    return;
+  }
+  const last = JSON.parse(localStorage.getItem("dabappPlaying") || "null");
+  if (last && last.type === "fm") playFM(last.f);
+  else if (last && last.label) playStation(last.b, last.label);
+  else $("r_label").textContent = "Pick a station";
+}
+
+// FM scan: DABApp seeks up the whole band, then shows the prompt again
+async function runFMScan() {
+  if (!writer) { tell("Press Connect first."); return; }
+  if (isBusy()) return;
+  busy = true;
+  if (await ensureMode("fm")) {
+    send("scan");
+    await waitForPrompt("FM>scan", 180000);
+  }
+  busy = false;
+}
+$("r_scanfm").onclick = runFMScan;
+
+// Ask for the signal strength every 5 seconds while a station is playing
+setInterval(() => {
+  if (view === "radio" && writer && !busy && !scanning && playing) send("status");
+}, 5000);
+
+// Volume: the Radio view and the Manual view share it
+function setVolume(v) {
+  $("volume").value = v; $("volval").textContent = v;
+  $("r_vol").value = v; $("r_volval").textContent = v;
+  localStorage.setItem("dabappVol", v);
+}
+$("r_vol").oninput = () => { $("r_volval").textContent = $("r_vol").value; };
+$("r_vol").onchange = () => { setVolume($("r_vol").value); send("volume " + $("r_vol").value); };
+$("r_mute").onclick = () => {
+  muted = !muted;
+  send(muted ? "mute on" : "mute off");
+  $("r_mute").innerHTML = muted ? "&#128263;" : "&#128266;";
+};
+
+// ===================================================================
+//  The controls - each one just sends a DABApp command
+// ===================================================================
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+// Show "sends: tune 29" in the card the control belongs to
+function showSends(command, el) {
+  const card = (el || document.activeElement)?.closest?.(".card") || null;
+  document.querySelectorAll(".sends").forEach(s => s.textContent = "");
+  const target = card?.querySelector(".sends") || null;
+  if (target) target.innerHTML = `sends: <code>${esc(command)}</code>`;
+}
+
+// Any button with data-cmd sends that command
+document.querySelectorAll("[data-cmd]").forEach(b => {
+  b.onclick = () => { showSends(b.dataset.cmd, b); send(b.dataset.cmd); if (b.dataset.cmd === "fm") setMode("fm"); if (b.dataset.cmd === "dab") setMode("dab"); };
+  b.onmouseenter = () => showSends(b.dataset.cmd, b);
+});
+
+// DAB block picker: tune <n> takes the block number 0-37
+CH.forEach((c, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${c}  (tune ${i})`; $("block").appendChild(o); });
+$("tuneblock").onclick = () => send("tune " + $("block").value);
+
+// FM: DABApp takes kHz, e.g. 98.8 MHz -> tune 98800
+$("fmtune").onclick = () => send("tune " + Math.round(parseFloat($("fmfreq").value) * 1000));
+
+// Volume: send when you let go of the slider
+$("volume").oninput = () => { $("volval").textContent = $("volume").value; showSends("volume " + $("volume").value, $("volume")); };
+$("volume").onchange = () => { setVolume($("volume").value); send("volume " + $("volume").value); };
+
+// Tone (Pro)
+document.querySelectorAll("[data-tone]").forEach(r => {
+  r.oninput = () => { r.nextElementSibling.textContent = r.value; showSends(`${r.dataset.tone} ${r.value}`, r); };
+  r.onchange = () => send(`${r.dataset.tone} ${r.value}`);
+});
+
+// Station list controls
+document.querySelectorAll("[data-listview]").forEach(b => b.onclick = () => setListView(b.dataset.listview));
+$("r_filter").oninput = drawServices;
+$("m_filter").oninput = drawServices;
+
+// Start
+setMode("dab");
+document.querySelectorAll("[data-listview]").forEach(b => b.classList.toggle("on", b.dataset.listview === listView));
+setView(view);
+loadStations();
+setVolume(localStorage.getItem("dabappVol") || 40);
+if (!("serial" in navigator)) { $("nosupport").hidden = false; $("connect").disabled = true; }
+note("Upload the DABApp example to your Arduino, then press Connect.");
+note("Only one program can use the USB port at a time: close the Arduino IDE's Serial Monitor before connecting, and press Disconnect here before uploading new code.");
+</script>
+</body>
+</html>
