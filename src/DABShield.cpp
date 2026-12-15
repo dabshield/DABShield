@@ -28,6 +28,8 @@
 // v2.1.0 11/05/2026 - Added Slideshow
 // v2.1.3 25/06/2026 - Reduced the Polling rate
 // v2.1.6 11/12/2026 - Faster begin(): shorter reset waits, flash SPI clock 20 MHz (about 0.4s quicker)
+// v2.2.0 13/12/2026 - Character sets kept for labels and radio text, printText()/convertText(),
+//                     DL+ Title/Artist, DLS "remove label" command
 //                     Fix FM RDS date: month was off by one (December showed as 00/next year)
 //                     DAB service list sorted A-Z, so service numbers no longer change on every tune
 ///////////////////////////////////////////////////////////
@@ -37,8 +39,10 @@
 #include "nau8822.h"
 #include <time.h>
 
+static void ucs2_to_utf8(uint8_t *buf, uint16_t len);
+
 #define LIBMAJOR	2
-#define LIBMINOR	1
+#define LIBMINOR	2
 
 // SI468x command codes
 #define SI46XX_RD_REPLY 				0x00
@@ -161,6 +165,11 @@ DAB::DAB()
 	imagebuffersize = 0;
 	_Callback = NULL;
 	_Slideshow = NULL;
+	EnsembleCharset = DAB_CHARSET_EBU;
+#ifdef DAB_DLPLUS
+	_DLPlus = NULL;
+#endif
+	text_reset();
 }
 
 void DAB::task(void)
@@ -177,6 +186,26 @@ void DAB::task(void)
 void DAB::setCallback(void (*ServiceData)(void))
 {
 	_Callback = ServiceData;
+}
+
+#ifdef DAB_DLPLUS
+void DAB::setDLPlusCallback(void (*DLPlus)(void))
+{
+	_DLPlus = DLPlus;
+}
+#endif
+
+// Clear the radio text and DL+ when the station changes
+void DAB::text_reset(void)
+{
+	ServiceData[0] = '\0';
+	ServiceDataCharset = DAB_CHARSET_EBU;
+#ifdef DAB_DLPLUS
+	Title[0] = '\0';
+	Artist[0] = '\0';
+	dls_toggle = 0xFF;
+	item_toggle = 0xFF;
+#endif
 }
 
 void DAB::DataService(void)
@@ -326,7 +355,7 @@ void DAB::tune(uint8_t freq)
 
 	numberofservices = 0;
 	freq_index = freq;
-	ServiceData[0] = '\0';
+	text_reset();
 	Ensemble[0] = '\0';
 	si468x_dab_tune_freq(freq_index);
 	if(command_error == 0)
@@ -352,7 +381,7 @@ void DAB::tuneservice(uint8_t freq, uint32_t serviceID, uint32_t CompID)
 	uint32_t timeout;
 	numberofservices = 0;
 
-	ServiceData[0] = '\0';
+	text_reset();
 	Ensemble[0] = '\0';
 
 	if(freq_index != freq)
@@ -387,6 +416,7 @@ void DAB::tune(uint16_t freq_kHz)
 	uint8_t i;
 	for(i=0; i<9; i++) {ps[i] = 0;}
 	for(i=0; i<DAB_MAX_SERVICEDATA_LEN; i++) {ServiceData[i] = 0;}
+	text_reset();	// RDS text is EBU Latin
 	error = command_error;
 }
 
@@ -399,6 +429,7 @@ bool DAB::seek(uint8_t dir, uint8_t wrap)
 	uint8_t i;
 	for(i=0; i<9; i++) {ps[i] = 0;}
 	for(i=0; i<DAB_MAX_SERVICEDATA_LEN; i++) {ServiceData[i] = 0;}
+	text_reset();	// RDS text is EBU Latin
 	error = command_error;
 	return valid;
 }
@@ -436,6 +467,7 @@ bool DAB::status(uint32_t ServiceID, uint32_t CompID)
 
 void DAB::set_service(uint8_t index)
 {
+	text_reset();
 	si468x_start_digital_service(service[index].ServiceID, service[index].CompID);
 	serviceID = service[index].ServiceID;
 	compID = service[index].CompID;
@@ -614,6 +646,12 @@ void DAB::get_ensemble_info(void)
 		Ensemble[16] = '\0';
 
 		ECC = spiBuf[23];
+		EnsembleCharset = spiBuf[24] & 0x0F;
+		if (EnsembleCharset == DAB_CHARSET_UCS2)
+		{
+			ucs2_to_utf8((uint8_t *)Ensemble, 16);
+			EnsembleCharset = DAB_CHARSET_UTF8;
+		}
 
 		si468x_get_digital_service_list();
 		si468x_responseN(6);
@@ -1299,6 +1337,421 @@ static void WriteSpiMssg(unsigned char *data, uint32_t len)
 	DABSpiMsg(data, len);
 }
 
+// Text in DAB character sets (ETSI TS 101 756)
+
+// Generated from ETSI TS 101 756 v1.6.1 Annex C, table C.1 (complete EBU Latin based repertoire).
+// Unicode for EBU Latin codes 0x80-0xFF (0x0000 = no character).
+const uint16_t ebu_latin_high[128] PROGMEM = {
+	0x00E1, 0x00E0, 0x00E9, 0x00E8, 0x00ED, 0x00EC, 0x00F3, 0x00F2, 0x00FA, 0x00F9, 0x00D1, 0x00C7, 0x015E, 0x00DF, 0x00A1, 0x0132,
+	0x00E2, 0x00E4, 0x00EA, 0x00EB, 0x00EE, 0x00EF, 0x00F4, 0x00F6, 0x00FB, 0x00FC, 0x00F1, 0x00E7, 0x015F, 0x011F, 0x0131, 0x0133,
+	0x00AA, 0x03B1, 0x00A9, 0x2030, 0x011E, 0x011B, 0x0148, 0x0151, 0x03C0, 0x20AC, 0x00A3, 0x0024, 0x2190, 0x2191, 0x2192, 0x2193,
+	0x00BA, 0x00B9, 0x00B2, 0x00B3, 0x00B1, 0x0130, 0x0144, 0x0171, 0x00B5, 0x00BF, 0x00F7, 0x00B0, 0x00BC, 0x00BD, 0x00BE, 0x00A7,
+	0x00C1, 0x00C0, 0x00C9, 0x00C8, 0x00CD, 0x00CC, 0x00D3, 0x00D2, 0x00DA, 0x00D9, 0x0158, 0x010C, 0x0160, 0x017D, 0x00D0, 0x013F,
+	0x00C2, 0x00C4, 0x00CA, 0x00CB, 0x00CE, 0x00CF, 0x00D4, 0x00D6, 0x00DB, 0x00DC, 0x0159, 0x010D, 0x0161, 0x017E, 0x0111, 0x0140,
+	0x00C3, 0x00C5, 0x00C6, 0x0152, 0x0177, 0x00DD, 0x00D5, 0x00D8, 0x00DE, 0x014A, 0x0154, 0x0106, 0x015A, 0x0179, 0x0166, 0x00F0,
+	0x00E3, 0x00E5, 0x00E6, 0x0153, 0x0175, 0x00FD, 0x00F5, 0x00F8, 0x00FE, 0x014B, 0x0155, 0x0107, 0x015B, 0x017A, 0x0167, 0x0000,
+};
+
+// Plain letters for EBU Latin codes 0x80-0xFF, up to 3 characters each.
+const char ebu_latin_plain[128][3] PROGMEM = {
+	{'a'}, {'a'}, {'e'}, {'e'}, {'i'}, {'i'}, {'o'}, {'o'}, {'u'}, {'u'}, {'N'}, {'C'}, {'S'}, {'s', 's'}, {'!'}, {'I', 'J'},
+	{'a'}, {'a'}, {'e'}, {'e'}, {'i'}, {'i'}, {'o'}, {'o'}, {'u'}, {'u'}, {'n'}, {'c'}, {'s'}, {'g'}, {'i'}, {'i', 'j'},
+	{'a'}, {'a'}, {'(', 'c', ')'}, {'%', 'o'}, {'G'}, {'e'}, {'n'}, {'o'}, {'p', 'i'}, {'E', 'U', 'R'}, {'G', 'B', 'P'}, {'$'}, {'<', '-'}, {'^'}, {'-', '>'}, {'v'},
+	{'o'}, {'1'}, {'2'}, {'3'}, {'+', '-'}, {'I'}, {'n'}, {'u'}, {'u'}, {'?'}, {'/'}, {'o'}, {'1', '/', '4'}, {'1', '/', '2'}, {'3', '/', '4'}, {'S'},
+	{'A'}, {'A'}, {'E'}, {'E'}, {'I'}, {'I'}, {'O'}, {'O'}, {'U'}, {'U'}, {'R'}, {'C'}, {'S'}, {'Z'}, {'D'}, {'L'},
+	{'A'}, {'A'}, {'E'}, {'E'}, {'I'}, {'I'}, {'O'}, {'O'}, {'U'}, {'U'}, {'r'}, {'c'}, {'s'}, {'z'}, {'d'}, {'l'},
+	{'A'}, {'A'}, {'A', 'E'}, {'O', 'E'}, {'y'}, {'Y'}, {'O'}, {'O'}, {'T', 'h'}, {'N'}, {'R'}, {'C'}, {'S'}, {'Z'}, {'T'}, {'d'},
+	{'a'}, {'a'}, {'a', 'e'}, {'o', 'e'}, {'w'}, {'y'}, {'o'}, {'o'}, {'t', 'h'}, {'n'}, {'r'}, {'c'}, {'s'}, {'z'}, {'t'}, {0},
+};
+
+// Plain letter for U+00C0-U+017F (Latin-1 letters and Latin Extended-A), for UTF-8 text.
+const char latin_plain[0x180 - 0xC0] PROGMEM = {
+	'A', 'A', 'A', 'A', 'A', 'A', 'A', 'C', 'E', 'E', 'E', 'E', 'I', 'I', 'I', 'I',
+	'D', 'N', 'O', 'O', 'O', 'O', 'O', 'x', 'O', 'U', 'U', 'U', 'U', 'Y', 'T', 's',
+	'a', 'a', 'a', 'a', 'a', 'a', 'a', 'c', 'e', 'e', 'e', 'e', 'i', 'i', 'i', 'i',
+	'd', 'n', 'o', 'o', 'o', 'o', 'o', '/', 'o', 'u', 'u', 'u', 'u', 'y', 't', 'y',
+	'A', 'a', 'A', 'a', 'A', 'a', 'C', 'c', 'C', 'c', 'C', 'c', 'C', 'c', 'D', 'd',
+	'D', 'd', 'E', 'e', 'E', 'e', 'E', 'e', 'E', 'e', 'E', 'e', 'G', 'g', 'G', 'g',
+	'G', 'g', 'G', 'g', 'H', 'h', 'H', 'h', 'I', 'i', 'I', 'i', 'I', 'i', 'I', 'i',
+	'I', 'i', 'I', 'i', 'J', 'j', 'K', 'k', 'k', 'L', 'l', 'L', 'l', 'L', 'l', 'L',
+	'l', 'L', 'l', 'N', 'n', 'N', 'n', 'N', 'n', 'n', 'N', 'n', 'O', 'o', 'O', 'o',
+	'O', 'o', 'O', 'o', 'R', 'r', 'R', 'r', 'R', 'r', 'S', 's', 'S', 's', 'S', 's',
+	'S', 's', 'T', 't', 'T', 't', 'T', 't', 'U', 'u', 'U', 'u', 'U', 'u', 'U', 'u',
+	'U', 'u', 'U', 'u', 'W', 'w', 'Y', 'y', 'Y', 'Z', 'z', 'Z', 'z', 'Z', 'z', 's',
+};
+
+// Read one character from the text and return its Unicode value (0 at the end).
+static uint16_t next_char(const uint8_t *&p, uint8_t charset)
+{
+	uint8_t c = *p;
+	if (c == 0)
+	{
+		return 0;
+	}
+	p++;
+
+	if (charset == DAB_CHARSET_UTF8)
+	{
+		if (c < 0x80)
+		{
+			return c;
+		}
+		uint16_t u;
+		uint8_t extra;
+		bool toolong = false;
+		if ((c & 0xE0) == 0xC0) { u = c & 0x1F; extra = 1; }
+		else if ((c & 0xF0) == 0xE0) { u = c & 0x0F; extra = 2; }
+		else if ((c & 0xF8) == 0xF0) { u = 0; extra = 3; toolong = true; }
+		else { return 0xFFFD; }
+		while (extra--)
+		{
+			if ((*p & 0xC0) != 0x80)
+			{
+				return 0xFFFD;
+			}
+			u = (u << 6) | (*p & 0x3F);
+			p++;
+		}
+		return toolong ? 0xFFFD : u;
+	}
+
+	if (charset == DAB_CHARSET_LATIN1)
+	{
+		return c;
+	}
+
+	// EBU Latin (also used for the other EBU sets, which share the Latin letters)
+	if (c >= 0x80)
+	{
+		uint16_t u = pgm_read_word(&ebu_latin_high[c - 0x80]);
+		return u ? u : 0xFFFD;
+	}
+	switch (c)
+	{
+	case 0x24: return 0x00A4;
+	case 0x5E: return 0x2015;
+	case 0x60: return 0x2551;
+	case 0x7E: return 0x00AF;
+	case 0x7F: return 0xFFFD;
+	}
+	return c;
+}
+
+// Unicode -> EBU Latin code 0x80-0xFE (0 when there isn't one)
+static uint8_t ebu_code(uint16_t u)
+{
+	for (uint8_t i = 0; i < 127; i++)
+	{
+		if (pgm_read_word(&ebu_latin_high[i]) == u)
+		{
+			return 0x80 + i;
+		}
+	}
+	return 0;
+}
+
+static size_t put_utf8(Print &out, uint16_t u)
+{
+	uint8_t b[3];
+	uint8_t n;
+	if (u < 0x80)
+	{
+		b[0] = u;
+		n = 1;
+	}
+	else if (u < 0x800)
+	{
+		b[0] = 0xC0 | (u >> 6);
+		b[1] = 0x80 | (u & 0x3F);
+		n = 2;
+	}
+	else
+	{
+		b[0] = 0xE0 | (u >> 12);
+		b[1] = 0x80 | ((u >> 6) & 0x3F);
+		b[2] = 0x80 | (u & 0x3F);
+		n = 3;
+	}
+	return out.write(b, n);
+}
+
+static size_t put_plain(Print &out, uint16_t u)
+{
+	if (u < 0x80)
+	{
+		return out.write((uint8_t)u);
+	}
+	char s[3] = {0, 0, 0};
+	uint8_t e = ebu_code(u);
+	if (e)
+	{
+		memcpy_P(s, ebu_latin_plain[e - 0x80], 3);
+	}
+	else if ((u >= 0xC0) && (u < 0x180))
+	{
+		s[0] = pgm_read_byte(&latin_plain[u - 0xC0]);
+	}
+	else
+	{
+		switch (u)
+		{
+		case 0x00A0: s[0] = ' '; break;
+		case 0x00A4: s[0] = '$'; break;
+		case 0x00AD: case 0x00AF: case 0x2013: case 0x2014: case 0x2015: case 0x2212: s[0] = '-'; break;
+		case 0x00A6: case 0x2551: s[0] = '|'; break;
+		case 0x00B4: case 0x2018: case 0x2019: case 0x201A: s[0] = '\''; break;
+		case 0x00AB: case 0x00BB: case 0x201C: case 0x201D: case 0x201E: s[0] = '"'; break;
+		case 0x00B7: case 0x2022: s[0] = '.'; break;
+		case 0x00AE: s[0] = '('; s[1] = 'R'; s[2] = ')'; break;
+		case 0x2026: s[0] = '.'; s[1] = '.'; s[2] = '.'; break;
+		default: s[0] = '?'; break;
+		}
+	}
+	uint8_t n = s[2] ? 3 : (s[1] ? 2 : 1);
+	return out.write((const uint8_t *)s, n);
+}
+
+static size_t put_ebu(Print &out, uint16_t u)
+{
+	uint8_t e;
+	switch (u)
+	{
+	case 0x00A4: e = 0x24; break;
+	case 0x2015: e = 0x5E; break;
+	case 0x2551: e = 0x60; break;
+	case 0x00AF: e = 0x7E; break;
+	default:
+		if (u < 0x80)
+		{
+			e = u;		// ASCII stays ASCII
+		}
+		else
+		{
+			e = ebu_code(u);
+			if (e == 0)
+			{
+				return put_plain(out, u);	// not in EBU Latin: use plain letters
+			}
+		}
+		break;
+	}
+	return out.write(e);
+}
+
+// A Print that fills a char buffer, never splitting a character
+class DABTextBuffer : public Print
+{
+public:
+	DABTextBuffer(char *d, size_t s) : dest(d), size(s), len(0), full(false)
+	{
+		if (size)
+		{
+			dest[0] = '\0';
+		}
+	}
+	size_t write(uint8_t c)
+	{
+		return write(&c, 1);
+	}
+	size_t write(const uint8_t *b, size_t n)
+	{
+		if (full || (len + n + 1 > size))
+		{
+			full = true;
+			return 0;
+		}
+		memcpy(dest + len, b, n);
+		len += n;
+		dest[len] = '\0';
+		return n;
+	}
+	using Print::write;
+	char *dest;
+	size_t size;
+	size_t len;
+	bool full;
+};
+
+size_t DAB::printText(Print &out, const char *text, uint8_t charset, DABText format)
+{
+	size_t n = 0;
+	if (text == NULL)
+	{
+		return 0;
+	}
+	const uint8_t *p = (const uint8_t *)text;
+	uint16_t u;
+	while ((u = next_char(p, charset)) != 0)
+	{
+		if ((u == 0x0A) || (u == 0x0B))
+		{
+			u = ' ';	// DLS line break / end of headline
+		}
+		else if (u < 0x20)
+		{
+			continue;	// soft hyphen (0x1F) and other control codes
+		}
+		size_t w;
+		if (format == DAB_TEXT_PLAIN)
+		{
+			w = put_plain(out, u);
+		}
+		else if (format == DAB_TEXT_EBU)
+		{
+			w = put_ebu(out, u);
+		}
+		else
+		{
+			w = put_utf8(out, u);
+		}
+		if (w == 0)
+		{
+			break;		// buffer full
+		}
+		n += w;
+	}
+	return n;
+}
+
+size_t DAB::convertText(char *dest, size_t size, const char *text, uint8_t charset, DABText format)
+{
+	if ((dest == NULL) || (size == 0))
+	{
+		return 0;
+	}
+	DABTextBuffer buffer(dest, size);
+	printText(buffer, text, charset, format);
+	return buffer.len;
+}
+
+// Turn UCS-2 (big endian) text into UTF-8 in the same buffer. UTF-8 is never longer for
+// characters below U+0800; a rare character that would not fit becomes '?'.
+static void ucs2_to_utf8(uint8_t *buf, uint16_t len)
+{
+	uint16_t r = 0, w = 0;
+	while (r + 1 < len)
+	{
+		uint16_t u = ((uint16_t)buf[r] << 8) | buf[r + 1];
+		r += 2;
+		if (u == 0)
+		{
+			break;
+		}
+		if (u < 0x80)
+		{
+			buf[w++] = u;
+		}
+		else if (u < 0x800)
+		{
+			buf[w++] = 0xC0 | (u >> 6);
+			buf[w++] = 0x80 | (u & 0x3F);
+		}
+		else if (w + 3 <= r)
+		{
+			buf[w++] = 0xE0 | (u >> 12);
+			buf[w++] = 0x80 | ((u >> 6) & 0x3F);
+			buf[w++] = 0x80 | (u & 0x3F);
+		}
+		else
+		{
+			buf[w++] = '?';
+		}
+	}
+	buf[w] = '\0';
+}
+
+#ifdef DAB_DLPLUS
+// Copy one DL+ object (characters start .. start+count-1 of the radio text) as UTF-8, without
+// spaces at either end. A "delete" object (a single blank) gives "".
+static void dl_object(char *dest, size_t size, const char *text, uint8_t charset, uint8_t start, uint8_t count)
+{
+	DABTextBuffer b(dest, size);
+	const uint8_t *p = (const uint8_t *)text;
+	uint16_t u;
+	uint16_t i = 0;
+	while (((u = next_char(p, charset)) != 0) && (i < (uint16_t)start + count))
+	{
+		if (i >= start)
+		{
+			if (u < 0x20)
+			{
+				u = ' ';
+			}
+			if (put_utf8(b, u) == 0)
+			{
+				break;
+			}
+		}
+		i++;
+	}
+	while ((b.len > 0) && (dest[b.len - 1] == ' '))
+	{
+		dest[--b.len] = '\0';
+	}
+	size_t lead = 0;
+	while (dest[lead] == ' ')
+	{
+		lead++;
+	}
+	if (lead)
+	{
+		memmove(dest, dest + lead, b.len - lead + 1);
+	}
+}
+
+// DL Plus tags command (ETSI TS 102 980 clause 7.3), linked to the radio text in ServiceData
+void DAB::dlplus_tags(const uint8_t *cmd, uint16_t len)
+{
+	if ((len < 1) || ((cmd[0] & 0xF0) != 0x00))
+	{
+		return;		// not the DL Plus tags command
+	}
+	uint8_t it = (cmd[0] >> 3) & 0x01;
+	uint8_t ir = (cmd[0] >> 2) & 0x01;
+	uint8_t nt = (cmd[0] & 0x03) + 1;
+	bool changed = false;
+
+	// A new item, or the item has stopped (e.g. news or a presenter): drop the old title and artist
+	if ((it != item_toggle) || (ir == 0))
+	{
+		item_toggle = it;
+		if (Title[0] || Artist[0])
+		{
+			Title[0] = '\0';
+			Artist[0] = '\0';
+			changed = true;
+		}
+	}
+
+	if (ir)
+	{
+		for (uint8_t k = 0; (k < nt) && ((uint16_t)(1 + 3 * (k + 1)) <= len); k++)
+		{
+			uint8_t type = cmd[1 + 3 * k] & 0x7F;
+			uint8_t start = cmd[2 + 3 * k] & 0x7F;
+			uint8_t count = (cmd[3 + 3 * k] & 0x7F) + 1;
+			char *dest = (type == DAB_DLPLUS_TITLE) ? Title : ((type == DAB_DLPLUS_ARTIST) ? Artist : NULL);
+			if (dest == NULL)
+			{
+				continue;
+			}
+			char object[DAB_DLPLUS_LEN];
+			dl_object(object, sizeof(object), ServiceData, ServiceDataCharset, start, count);
+			if (strcmp(object, dest) != 0)
+			{
+				strcpy(dest, object);
+				changed = true;
+			}
+		}
+	}
+
+	if (changed && _DLPlus)
+	{
+		_DLPlus();
+	}
+}
+#endif
+
 // DAB service-list and service-data parsing
 void DAB::parse_service_list(void)
 {
@@ -1342,6 +1795,12 @@ void DAB::parse_service_list(void)
 			service[i].Label[j] = spiBuf[offset + 8 + j];
 		}
 		service[i].Label[16] = '\0';
+		service[i].Charset = spiBuf[offset + 6] & 0x0F;
+		if (service[i].Charset == DAB_CHARSET_UCS2)
+		{
+			ucs2_to_utf8((uint8_t *)service[i].Label, 16);
+			service[i].Charset = DAB_CHARSET_UTF8;
+		}
 
 		offset += 24;
 
@@ -1374,6 +1833,7 @@ bool DAB::parse_service_list(bool first, uint8_t* data, uint16_t len)
 	static uint8_t numberofservices;
 	static uint8_t serviceindex = 0;
 	static uint8_t labelindex = 0;
+	static uint8_t charset = 0;
 	static uint8_t numberofcomponents;
 	static uint8_t compindex = 0;
 	static uint32_t serviceID;
@@ -1458,6 +1918,7 @@ bool DAB::parse_service_list(bool first, uint8_t* data, uint16_t len)
 			parse_service_state = 14;
 			break;
 		case 14: // RFU, SICharset
+			charset = byte & 0x0F;
 			parse_service_state = 15;
 			break;
 		case 15: // Align
@@ -1475,6 +1936,12 @@ bool DAB::parse_service_list(bool first, uint8_t* data, uint16_t len)
 				if(serviceindex < DAB_MAX_SERVICES)
 				{
 					service[serviceindex].Label[labelindex] = '\0';
+					service[serviceindex].Charset = charset;
+					if (charset == DAB_CHARSET_UCS2)
+					{
+						ucs2_to_utf8((uint8_t *)service[serviceindex].Label, 16);
+						service[serviceindex].Charset = DAB_CHARSET_UTF8;
+					}
 				}
 				if(numberofcomponents > 0)
 				{
@@ -1588,7 +2055,15 @@ void DAB::parse_service_data(void)
 	static uint16_t contentType = 0;
 
 
-	if (data_src == 0x01 && DSCty == 60) { // MOT
+	// Bytes of this data group that are really in spiBuf: DataService() reads at most
+	// SPI_BUFF_SIZE - 1 reply bytes, and the data group starts after the 24-byte reply header.
+	uint16_t dataAvailable = byte_count;
+	if (dataAvailable > (SPI_BUFF_SIZE - 1 - 24))
+	{
+		dataAvailable = SPI_BUFF_SIZE - 1 - 24;
+	}
+
+	if (data_src == 0x01 && DSCty == 60 && dataAvailable >= 9) { // MOT (9 = data group + session header)
 
 		uint16_t transportID = 0;
 		uint8_t dataGroupStartIndex = 25;		
@@ -1608,8 +2083,8 @@ void DAB::parse_service_data(void)
 		//Serial.print(" dataGroupType:");
 		//Serial.println(dataGroupType);
 		
-		if (dataGroupType == 3) { // MOT Header
-			
+		if (dataGroupType == 3 && dataAvailable >= 16) { // MOT Header (header core is bytes 9 to 15)
+
 			uint64_t headerCore = ((uint64_t)spiBuf[dataGroupStartIndex+9] << 48) |
 								((uint64_t)spiBuf[dataGroupStartIndex+10] << 40) |
 								((uint64_t)spiBuf[dataGroupStartIndex+11] << 32) |
@@ -1658,7 +2133,8 @@ void DAB::parse_service_data(void)
 				if (segmentNum == 0){
 					imageSize = 0;
 				}
-				if (imageSize > expectedImageSize ||
+				if (segmentSize > dataAvailable - 9 ||		// segment longer than the data received: damaged or cut short
+					imageSize > expectedImageSize ||
 					segmentSize > expectedImageSize - imageSize ||
 					imageSize > imagebuffersize ||
 					segmentSize > imagebuffersize - imageSize)
@@ -1705,7 +2181,30 @@ void DAB::parse_service_data(void)
 
 		if((header1 & 0x10) == 0x10)
 		{
-			//DLS Tags Command
+			//DL Command
+			if ((header1 & 0x0F) == 0x01)
+			{
+				//Remove the label from the display
+				ServiceData[0] = '\0';
+				if(_Callback)
+				{
+					_Callback();
+				}
+			}
+#ifdef DAB_DLPLUS
+			else if (((header1 & 0x0F) == 0x02) && (byte_count > 2) && (byte_count <= DAB_MAX_SERVICEDATA_LEN))
+			{
+				//DL Plus command. The Si468x rebuilds whole DL messages and commands and gives them its own
+				//2-byte prefix (AN649 section 7.14.2, tables 21 and 23) - not the segment prefix sent on air:
+				//  byte 1: Toggle (b7), RFU (b6-b5), C (b4), Command (b3-b0)
+				//  byte 2: Link (b4), RFU (b3-b0)
+				//Only use it with the radio text it belongs to (Link bit = that text's toggle bit).
+				if (((header2 >> 4) & 0x01) == dls_toggle)
+				{
+					dlplus_tags(&spiBuf[27], byte_count - 2);
+				}
+			}
+#endif
 		}
 		else
 		{				
@@ -1721,6 +2220,15 @@ void DAB::parse_service_data(void)
 					ServiceData[j] = (char)spiBuf[27 + j];
 				}
 				ServiceData[j] = '\0';
+				ServiceDataCharset = (header2 >> 4) & 0x0F;
+				if (ServiceDataCharset == DAB_CHARSET_UCS2)
+				{
+					ucs2_to_utf8((uint8_t *)ServiceData, j);
+					ServiceDataCharset = DAB_CHARSET_UTF8;
+				}
+#ifdef DAB_DLPLUS
+				dls_toggle = (header1 >> 7) & 0x01;
+#endif
 				if(_Callback)
 				{
 					_Callback();

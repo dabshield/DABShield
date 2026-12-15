@@ -16,11 +16,15 @@
 // v2.0 27/02/2025 - Added Support for DAB Shield Pro
 // v2.1 11/12/2026 - Station text no longer mixes with the prompt, status fixes
 //                   (sample rate on UNO, quality %, kbps), works with DABApp.html (DABApp Console)
+// v2.2 15/12/2026 - ESP32: sends an invisible NUL every 10 ms, which stops some boards' USB
+//                   chips flooding the screen with repeated old text when the port is reopened
 ///////////////////////////////////////////////////////////
 
 /*********  DAB SHIELD V3.0 **********/
 // Setup up Speaker output.
-#define SPEAKER_OUTPUT  SPEAKER_DIFF   //SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO
+#define SPEAKER_OUTPUT  SPEAKER_STEREO  //SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO
+// Note: SPEAKER_DIFF drives one speaker across both amp outputs (louder) - that speaker plays the
+// LEFT channel only, so also use mono for the full sound. Headphones are not affected by this setting.
 
 #include <SPI.h>
 #include <DABShield.h>
@@ -111,6 +115,10 @@ uint8_t freq = 0;
 byte rxindex = 0;
 char rxdata[32];
 
+#ifdef DAB_DLPLUS
+void SongInfo(void);
+#endif
+
 void setup() {
 
   //Intitialise the terminal
@@ -119,7 +127,7 @@ void setup() {
 
   Serial.print(F("                    AVIT DAB 2017-26\n\n"));
   Serial.print(F("Tip: for buttons, station lists and presets, use the DABApp Console:\n"));
-  Serial.print(F("     www.avitresearch.co.uk/dabapp.html in Chrome or Edge\n"));
+  Serial.print(F("     dabshield.com/dabapp.html in Chrome or Edge\n"));
   Serial.print(F("     (or DABApp.html in this example's folder).\n"));
   Serial.print(F("     Close the Serial Monitor first - only one program can use the port.\n\n"));
   
@@ -140,6 +148,9 @@ void setup() {
   
   //DAB Setup
   Dab.setCallback(ServiceData);
+#ifdef DAB_DLPLUS
+  Dab.setDLPlusCallback(SongInfo);   // artist and title, when the station sends DL+
+#endif
   Dab.speaker(SPEAKER_OUTPUT);
   Dab.begin(0);
 
@@ -168,7 +179,9 @@ void ServiceData(void)
 
   if (dabmode == true)
   {
-    Serial.print(Dab.ServiceData);
+    // The library keeps the station's character set; printText() turns it into
+    // UTF-8, which the Serial Monitor and the DABApp page both show correctly.
+    Dab.printText(Serial, Dab.ServiceData, Dab.ServiceDataCharset);
     Serial.print(F("\n"));
   }
   else
@@ -179,10 +192,11 @@ void ServiceData(void)
 	Serial.print(statusstring);
 	sprintf_P(statusstring, PSTR("%02d:%02d "),Dab.Hours, Dab.Minutes);
 	Serial.print(statusstring);
-	sprintf_P(statusstring, PSTR("%s "),Dab.ps);
-	Serial.print(statusstring);
-	sprintf_P(statusstring, PSTR("%s\n"),Dab.ServiceData);
-	Serial.print(statusstring);
+	// RDS text uses the same EBU Latin letters as DAB
+	Dab.printText(Serial, Dab.ps, DAB_CHARSET_EBU);
+	Serial.print(F(" "));
+	Dab.printText(Serial, Dab.ServiceData, DAB_CHARSET_EBU);
+	Serial.print(F("\n"));
   }
 
   print_prompt();
@@ -190,6 +204,17 @@ void ServiceData(void)
 }
 
 void loop() {
+#if defined(ARDUINO_ARCH_ESP32)
+  // Some ESP32 boards (e.g. WeMos D1 R32) have a copy USB chip that, when the port is
+  // reopened, repeats old text over and over until the board sends something new.
+  // A NUL byte every 10 ms ends that straight away. Terminals don't show NULs.
+  static unsigned long lastKeepAlive = 0;
+  if (millis() - lastKeepAlive >= 10)
+  {
+    lastKeepAlive = millis();
+    Serial.write((uint8_t)0);
+  }
+#endif
   // put your main code here, to run repeatedly:
 
 #ifdef ANALOG_VOLUME
@@ -291,6 +316,29 @@ void Help_Menu(void)
   Serial.print(F("________________________________________________________\n\n"));
 }
 
+#ifdef DAB_DLPLUS
+// Callback from the library when DL+ gives a new artist or title.
+// (DL+ needs more memory than the original UNO has, so it is left out there.)
+void SongInfo(void)
+{
+  // When a song ends the station clears artist and title: show "-" (the DABApp page clears its song line)
+  if (Dab.Artist[0] == '\0' && Dab.Title[0] == '\0')
+  {
+    Serial.print(F("\nPlaying: -\n"));
+    print_prompt();
+    for (byte i = 0; i < rxindex; i++) Serial.print(rxdata[i]);
+    return;
+  }
+  Serial.print(F("\nPlaying: "));
+  Serial.print(Dab.Artist);               // DL+ text is always UTF-8
+  if (Dab.Artist[0] && Dab.Title[0]) Serial.print(F(" - "));
+  Serial.print(Dab.Title);
+  Serial.print(F("\n"));
+  print_prompt();
+  for (byte i = 0; i < rxindex; i++) Serial.print(rxdata[i]);
+}
+#endif
+
 static void print_prompt(void)
 {
   Serial.print(dabmode == true ? F("DAB>") : F("FM>"));
@@ -371,7 +419,7 @@ void process_command(char *command)
       service = (uint8_t)service_index;
       serviceSelected = true;
       Dab.set_service(service);
-      Serial.print(Dab.service[service].Label);
+      Dab.printText(Serial, Dab.service[service].Label, Dab.service[service].Charset);
       Serial.print(F("\n"));
     }
     else
@@ -444,7 +492,7 @@ void process_command(char *command)
     }
     else if(strcmp(arg, "on") == 0)
     {
-      Dab.speaker(SPEAKER_DIFF);  
+      Dab.speaker(SPEAKER_DIFF);  // one speaker, louder - left channel only unless mono is on
     }
     if(strcmp(arg, "stereo") == 0)
     {
@@ -529,7 +577,7 @@ void Ensemble_Info(void)
   Serial.print(freqstring);
 
   Serial.print(F("\n"));
-  Serial.print(Dab.Ensemble);
+  Dab.printText(Serial, Dab.Ensemble, Dab.EnsembleCharset);
   Serial.print(F("\n"));
 
   Serial.print(F("\nServices: \n"));
@@ -539,7 +587,7 @@ void Ensemble_Info(void)
   {
     Serial.print(i);
     Serial.print(F(":\t"));
-    Serial.print(Dab.service[i].Label);
+    Dab.printText(Serial, Dab.service[i].Label, Dab.service[i].Charset);
     Dab.status(Dab.service[i].ServiceID, Dab.service[i].CompID);
     if(Dab.type == SERVICE_AUDIO)
     {
@@ -589,7 +637,7 @@ void DAB_status(void)
     return;
   }
   Dab.status();
-  Serial.print(Dab.service[service].Label);
+  Dab.printText(Serial, Dab.service[service].Label, Dab.service[service].Charset);
   Serial.print(F("\n"));
   //sprintf_P(dabstring,PSTR("PTY = %S (%d)\n"), pgm_read_word(&pty[Dab.pty]), Dab.pty);
   //Serial.print(dabstring); 

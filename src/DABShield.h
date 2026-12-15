@@ -27,6 +27,10 @@
 // v2.1.6 11/12/2026 - Faster begin(): shorter reset waits, flash SPI clock 20 MHz (about 0.4s quicker)
 //                     Fix FM RDS date: month was off by one (December showed as 00/next year)
 //                     DAB service list sorted A-Z, so service numbers no longer change on every tune
+// v2.2.0 13/12/2026 - Character sets: the charset of each label and of the radio text is kept, and
+//                     printText()/convertText() turn it into UTF-8, plain letters or EBU Latin
+//                     DL+ (Dynamic Label Plus): Title and Artist from the radio text (not on the original UNO)
+//                     DLS "remove label" command clears ServiceData
 ///////////////////////////////////////////////////////////
 #ifndef DABShield_h
 #define DABShield_h
@@ -46,6 +50,29 @@ const PROGMEM uint32_t dab_freq[] = {174928, 176640, 178352, 180064, 181936, 183
 #endif
 
 #define DAB_MAX_SERVICEDATA_LEN	128
+
+// DL+ (Title and Artist) needs about 140 bytes of RAM, more than the original UNO can spare.
+#if !defined(ARDUINO_AVR_UNO)
+#define DAB_DLPLUS
+#define DAB_DLPLUS_LEN			64
+#endif
+
+// Character sets used by DAB for labels and radio text (ETSI TS 101 756).
+#define DAB_CHARSET_EBU			0x00	// Complete EBU Latin based repertoire (most UK stations)
+#define DAB_CHARSET_LATIN1		0x04	// ISO 8859-1
+#define DAB_CHARSET_UCS2		0x06	// UCS-2: the library turns this into UTF-8 as it arrives
+#define DAB_CHARSET_UTF8		0x0F	// UTF-8
+
+// DL+ content types used by the library (ETSI TS 102 980 annex A).
+#define DAB_DLPLUS_TITLE		1
+#define DAB_DLPLUS_ARTIST		4
+
+typedef enum _DABText
+{
+	DAB_TEXT_UTF8,		// UTF-8: Serial Monitor, web pages, displays with UTF-8 fonts
+	DAB_TEXT_PLAIN,		// plain letters only (u-umlaut -> u, sharp s -> ss): small LCDs and Adafruit GFX fonts
+	DAB_TEXT_EBU		// one byte per character: ASCII plus EBU Latin codes 0x80-0xFF (see DABLCD)
+} DABText;
 
 typedef enum _DABSpeaker
 {
@@ -83,6 +110,7 @@ typedef struct _Services
   uint32_t  ServiceID;
   uint32_t  CompID;
   char      Label[17];
+  uint8_t   Charset;
 } DABService;
 
 typedef struct _DABTime
@@ -127,11 +155,24 @@ class DAB {
     void servicedata(void);
     uint32_t freq_khz(uint8_t index);
 	void slideshow(uint8_t *imagebuffer, uint32_t imagebuffersize, void (*Slideshow)(uint8_t *image, uint32_t size, ImageType type));
+
+	// Text in any DAB character set, written as UTF-8, plain letters or EBU Latin.
+	size_t printText(Print &out, const char *text, uint8_t charset, DABText format = DAB_TEXT_UTF8);
+	size_t convertText(char *dest, size_t size, const char *text, uint8_t charset, DABText format = DAB_TEXT_UTF8);
+#ifdef DAB_DLPLUS
+	void setDLPlusCallback(void (*DLPlus)(void));
+#endif
 	
 	uint16_t ECC;
 	uint32_t EnsembleID;
     char Ensemble[17];
+	uint8_t EnsembleCharset;
     char ServiceData[DAB_MAX_SERVICEDATA_LEN];
+	uint8_t ServiceDataCharset;
+#ifdef DAB_DLPLUS
+	char	Title[DAB_DLPLUS_LEN];		// DL+ title, always UTF-8 ("" when not sent)
+	char	Artist[DAB_DLPLUS_LEN];		// DL+ artist, always UTF-8 ("" when not sent)
+#endif
 	
 	uint8_t error;
 
@@ -178,6 +219,13 @@ class DAB {
   private:
     void (*_Callback)(void);
 	void (*_Slideshow)(uint8_t *image, uint32_t size, ImageType type);
+#ifdef DAB_DLPLUS
+	void (*_DLPlus)(void);
+	void dlplus_tags(const uint8_t *cmd, uint16_t len);
+	uint8_t		dls_toggle;
+	uint8_t		item_toggle;
+#endif
+	void text_reset(void);
     void DataService(void);
     void get_ensemble_info(void);
 	void get_audio_info(void);

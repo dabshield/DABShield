@@ -5,9 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DABApp Console - DAB Shield</title>
 <!--
-  DABApp Console - AVIT Research Ltd
+  DABApp Console v0.2 - AVIT Research Ltd - https://dabshield.com/dabapp.html
   A friendly control panel for the DABApp example sketch (DABShield library).
   Works with any board running DABApp, including the original Arduino UNO.
+
+  v0.2 (14 Dec 2026): a clean start on every connect - ESP32 boards (WeMos D1 R32)
+       are held in reset while stale data from the USB chip drains away, then
+       restarted; stops the endless repeats some cheap USB-serial chips send after
+       the port is reopened; never freezes on a flood of text; asks which port when
+       two adapters look the same.
+  v0.1: first version.
 
   Every button just types a DABApp command for you, exactly as you would in
   the Serial Monitor. The terminal on the right shows everything the Arduino
@@ -92,6 +99,8 @@ body.radio .termwrap.big{height:45vh}
 .r-now .ens{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.6px}
 .r-now h1{margin:4px 0 8px;font-size:30px;line-height:1.15}
 .r-now .dls{min-height:3em;font-size:17px}
+.song{font-size:15px;font-weight:600;color:#008a9a}
+.song:empty{display:none}
 .r-now .sig{margin-top:10px}
 .r-vol{display:flex;align-items:center;gap:12px}
 .r-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
@@ -110,7 +119,7 @@ body.radio .termwrap.big{height:45vh}
 </head>
 <body>
 <header>
-  <div><b>DABApp Console</b> <span class="muted">&middot; for the DABApp example sketch</span></div>
+  <div><b>DABApp Console</b> <span class="muted">v0.2 &middot; for the DABApp example sketch</span></div>
   <div class="viewswitch" title="Manual: learn the commands. Radio: use it like a radio.">
     <button id="viewmanual">&#128736; Manual</button><button id="viewradio">&#128251; Radio</button>
   </div>
@@ -126,6 +135,7 @@ body.radio .termwrap.big{height:45vh}
       <div class="ens" id="r_ens">&nbsp;</div>
       <h1 id="r_label">Press Connect</h1>
       <div class="dls" id="r_dls"></div>
+      <div class="song" id="r_song"></div>
       <div class="sig" id="r_sig"></div>
     </section>
     <section class="card">
@@ -227,6 +237,7 @@ body.radio .termwrap.big{height:45vh}
       <h2>Now</h2>
       <div class="nowtitle" id="nowtitle"></div>
       <div class="now" id="nowtext">&nbsp;</div>
+      <div class="song" id="nowsong"></div>
       <div class="sig" id="sigtext"></div>
       <div class="presets" id="presets_m" style="margin-top:12px"></div>
       <p class="hint">Presets: click an empty one to save what's playing, right-click to change.</p>
@@ -281,7 +292,13 @@ async function findLastPort() {
   const ports = await navigator.serial.getPorts();
   const saved = JSON.parse(localStorage.getItem("dabappPort") || "null");
   const same = p => { const i = p.getInfo(); return saved && i.usbVendorId === saved.usbVendorId && i.usbProductId === saved.usbProductId; };
-  return ports.find(same) || (ports.length === 1 ? ports[0] : null);
+  // Two adapters of the same kind (e.g. two FTDI or CH340 boards) look identical
+  // to the browser, so don't guess between them: return null and let the user
+  // pick from the browser's list.
+  const matches = ports.filter(same);
+  if (matches.length === 1) return matches[0];
+  if (matches.length === 0 && ports.length === 1) return ports[0];
+  return null;
 }
 
 // choose = true shows the browser's port list; otherwise use the last port
@@ -291,7 +308,7 @@ async function connect(choose) {
     if (!p) p = await navigator.serial.requestPort();
     await p.open({ baudRate: 115200 });   // DABApp uses 115200 baud
   } catch (e) {
-    if (e.name !== "NotFoundError") note("Couldn't open the port - another program is probably using it. Close the Arduino IDE's Serial Monitor (or any other serial program) and press Connect again.");
+    if (e.name !== "NotFoundError") note("Couldn't open the port. If another program is using it, close it (the Arduino IDE's Serial Monitor, another DABApp Console tab, or any other serial program) and press Connect again. If it's the wrong port, press Other port... and choose your board.");
     return;
   }
   port = lastPort = p;
@@ -299,8 +316,31 @@ async function connect(choose) {
   localStorage.setItem("dabappPort", JSON.stringify(p.getInfo()));
   writer = port.writable.getWriter();
   setConnected(true);
-  note("Connected. (An UNO R3 restarts when you connect - wait for the help menu.)");
+  note("Connected - restarting the board. (Wait for the help menu.)");
+  // A clean start on every board:
+  // ESP32 boards (WeMos D1 R32) wire the port's RTS and DTR lines to the chip's
+  // reset and boot pins. Hold the ESP32 in reset (RTS on, DTR off) while anything
+  // old in the USB chip drains away - cheap copies of FTDI chips can dump a pile
+  // of stale data when the port is reopened - and throw that away. Then release
+  // the reset (both off) so the ESP32 starts fresh, and finally set both on, which
+  // leaves an ESP32 running. An UNO R3 restarts as before; an UNO R4 is unaffected.
+  discarding = true;
   readLoop();
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+    const start = performance.now();
+    lastRx = start;
+    while (performance.now() - start < 2000 &&
+           (performance.now() - start < 200 || performance.now() - lastRx < 200)) {
+      await new Promise(r => setTimeout(r, 50));
+    }
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    await new Promise(r => setTimeout(r, 50));
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+  } catch (e) {}
+  discarding = false;
+  // If old data still comes after that, an empty line stops it (DABApp ignores it)
+  try { await writer.write(new TextEncoder().encode("\n")); } catch (e) {}
   // Boards that don't restart on connect won't show the menu, so ask for it
   sawMenu = false;
   setTimeout(() => { if (!sawMenu) send("help"); }, 3000);
@@ -309,6 +349,7 @@ async function connect(choose) {
 }
 
 let reader = null, pipe = null;
+let discarding = false, lastRx = 0;   // while connecting: throw away old data from the USB chip
 async function readLoop() {
   const decoder = new TextDecoderStream();
   pipe = port.readable.pipeTo(decoder.writable).catch(() => {});
@@ -317,6 +358,8 @@ async function readLoop() {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      lastRx = performance.now();
+      if (discarding) continue;
       received(value);
     }
   } catch (e) { /* unplugged */ }
@@ -404,7 +447,7 @@ let partialNode = null; // where it's shown
 function received(text) {
   // DABApp sends "\n" at line ends. Show whole lines with colours,
   // and the unfinished line (e.g. the "DAB>" prompt) as plain text.
-  partial += text;
+  partial += text.replace(/\0/g, "");   // ESP32 DABApp sends NULs as a keep-alive: ignore them
   let end;
   while ((end = partial.indexOf("\n")) >= 0) {
     const line = partial.slice(0, end).replace(/\r/g, "");
@@ -412,7 +455,12 @@ function received(text) {
     finishLine(line);
     lineSeen(line);
     understand(line);
+    stopReplay(line);
   }
+  // Noise with no line ends (e.g. a board restarting as the port opens) would
+  // pile up here and be searched again with every new piece, until the page
+  // stops responding. DABApp's lines are short, so show a long run as a line.
+  if (partial.length > 1000) { finishLine(partial); partial = ""; kickReplay(); }
   if (!partialNode) { partialNode = document.createElement("span"); term.appendChild(partialNode); }
   partialNode.textContent = partial;
   if (/^(DAB>|FM>)$/.test(partial)) {   // ready for the next command
@@ -420,6 +468,22 @@ function received(text) {
     promptSeen();
   }
   if ($("follow").checked) term.scrollTop = term.scrollHeight;
+}
+
+// Cheap copies of USB-serial chips can replay the last line, over and over, until
+// the computer sends something. DABApp never prints the same line five times in a
+// row, so when that happens send an empty line (DABApp ignores it) to stop it.
+let lastLine = "", sameCount = 0, lastKick = 0;
+function stopReplay(line) {
+  if (!line.trim()) return;                     // blank lines don't count
+  sameCount = (line === lastLine) ? sameCount + 1 : 1;
+  lastLine = line;
+  if (sameCount >= 5) { sameCount = 0; kickReplay(); }
+}
+function kickReplay() {   // at most twice a second
+  if (!writer || Date.now() - lastKick < 500) return;
+  lastKick = Date.now();
+  writer.write(new TextEncoder().encode("\n")).catch(() => {});
 }
 
 function finishLine(line) {
@@ -434,6 +498,9 @@ function finishLine(line) {
   }
   term.appendChild(el);
   term.appendChild(document.createTextNode("\n"));
+  // Keep the last 2000 lines or so: a board that floods the port (e.g. its TX
+  // wired back into its RX) must not make the page stop responding.
+  while (term.childNodes.length > 4000) term.removeChild(term.firstChild);
 }
 
 function note(text) {   // a message from this page (not from the Arduino)
@@ -551,6 +618,10 @@ function understand(line) {
   }
   if (line.startsWith("ECC:")) return;
 
+  // DL+ artist and title (boards with enough memory; not the original UNO)
+  m = line.match(/^Playing: ?(.*)$/);
+  if (m) { const song = m[1].trim(); setSong(song === "-" ? "" : song); return; }   // "-" = song ended
+
   // FM station name and text (RDS) come as
   //   "11/12/2026 14:21 BBC R2   Now Playing: ..."
   //    date       time  name (8 letters) then the radio text
@@ -591,6 +662,7 @@ function fmScanDone() {
   drawServices();
 }
 function setTitle(name, above) {
+  if (name !== $("nowtitle").textContent) setSong("");   // new station: the last song's title is gone
   $("nowtitle").textContent = name;
   $("r_label").textContent = name || "Pick a station";
   $("r_ens").textContent = above || " ";
@@ -600,6 +672,13 @@ function setTitle(name, above) {
 function setNow(text) {
   $("nowtext").textContent = text || "\u00a0";
   $("r_dls").textContent = text;
+  if (!text) setSong("");
+}
+
+// Artist and title from DL+ (sent by DABApp as "Playing: ...")
+function setSong(text) {
+  $("nowsong").textContent = text;
+  $("r_song").textContent = text;
 }
 
 function scanDone() {

@@ -1,82 +1,214 @@
-# DABShield Library
+# DABShield Library User Guide
 
-Control the DABShield receiver from an Arduino-compatible board. The library supports DAB, DAB+ and FM reception, including service information, DAB slideshow data, and FM RDS data.
+This guide shows how to use the DABShield library to build your own DAB and FM radio with an Arduino. Every function has a short example. Three complete sketches are included that you can copy, upload and listen to straight away.
 
-> **Hardware note:** This library is for the DABShield hardware. Check the board's pinout and connection guide before wiring it to your Arduino. Supported SPI pins, chip-select wiring, voltage levels, and audio outputs depend on the board and shield revision.
+Library version 2.2.0.
 
 ## Contents
 
-- [Installation](#installation)
-- [Getting started](#getting-started)
-- [SPI connection](#spi-connection)
-- [DAB operation](#dab-operation)
-- [FM operation](#fm-operation)
-- [Audio controls](#audio-controls)
-- [Callbacks and slideshow images](#callbacks-and-slideshow-images)
-- [API reference](#api-reference)
-- [Data types and public fields](#data-types-and-public-fields)
-- [Troubleshooting](#troubleshooting)
+1. [How DAB radio works, in one minute](#1-how-dab-radio-works-in-one-minute)
+2. [Wiring and pins](#2-wiring-and-pins)
+3. [Your first DAB radio](#3-your-first-dab-radio)
+4. [Your first FM radio](#4-your-first-fm-radio)
+5. [Function reference](#5-function-reference)
+6. [Information the library gives you](#6-information-the-library-gives-you)
+7. [Slideshow pictures](#7-slideshow-pictures)
+8. [DAB channel table](#8-dab-channel-table)
+9. [Problems and answers](#9-problems-and-answers)
 
-## Installation
+---
 
-Install **DABShield** from Arduino IDE Library Manager, or copy the `DABShield` library folder into your Arduino `libraries` folder. Include the library in your sketch:
+## 1. How DAB radio works, in one minute
+
+FM is simple: one frequency carries one station. DAB works differently.
+
+- A DAB transmitter sends a **multiplex**, also called an **ensemble**. One multiplex carries a group of stations, often 10 to 25 of them, on a single frequency. For example, "BBC National DAB" carries every BBC national station.
+- Each station in the multiplex is called a **service**.
+- DAB frequencies have names, such as **12B** or **11D**. There are 38 of them, and the library numbers them 0 to 37 (see the [channel table](#8-dab-channel-table)).
+
+Listening to a DAB station always takes two steps:
 
 ```cpp
-#include <SPI.h>
-#include <DABShield.h>
+Dab.tune((uint8_t)29);  // 1. tune to the multiplex on channel 12B (number 29)
+Dab.set_service(0);     // 2. pick a station from that multiplex's list
 ```
 
-Examples are provided in the library's `examples` folder:
+When you tune, the library reads the list of stations and puts it in `Dab.service[]`. Stations can also send:
+- a line of text, such as the song title (called **DLS**)
+- pictures (called **slideshow**)
 
-- `DABApp` — serial-console DAB/FM example. Open `DABApp.html` from its folder in Chrome or Edge for the DABApp Console: buttons, station lists and presets, with the commands shown in a terminal
-- `DABLCD` — character LCD radio
-- `DABSlideShow` — colour-display DAB slideshow example for ESP32
-- `HybridRadio` — colour-display and RadioDNS example for ESP32
+The library collects both for you.
 
-The display examples have additional board and library requirements described in their sketch headers.
+For a fuller explanation in plain English, including what names like 11D and 12B mean, see [How DAB works](https://dabshield.com/how-dab-works.html) on dabshield.com.
 
-## Getting started
+---
 
-The library uses the application's `DABSpiMsg()` function to transfer bytes over SPI. Define that function once in the sketch; see [SPI connection](#spi-connection).
+## 2. Wiring and pins
+
+Plug the DAB Shield into an Arduino UNO or UNO R4, or into a WeMos D1 R32 (ESP32). The shield uses these pins:
+
+| What it does | UNO / UNO R4 | WeMos D1 R32 (ESP32) | Set by |
+|---|---|---|---|
+| SPI chip select | D8 | GPIO 12 | your sketch |
+| SPI clock / MISO / MOSI | D13 / D12 / D11 | GPIO 18 / 19 / 23 | your sketch (`SPI.begin()`) |
+| Interrupt from the radio | D2 | GPIO 26 | library |
+| Radio reset | D7 | GPIO 14 | library |
+| Radio power on | D6 | GPIO 27 | library |
+| I2C for the audio processor / amplifier | SDA / SCL | GPIO 21 / 22 | library |
+
+On some boards the SPI pins are only on the 6-pin ICSP header, for example Arduino Zero/M0 and Due. The DABApp and DABLCD examples show how to drive SPI from ordinary pins on those boards (`DAB_SPI_BITBANG`).
+
+### The one function you must write: `DABSpiMsg()`
+
+The library doesn't control the SPI bus itself. Instead, whenever it wants to talk to the radio chip, it calls a function called `DABSpiMsg()` in your sketch. That way your sketch decides which chip-select pin to use, and the same SPI bus can be shared with a display.
+
+Copy this into every sketch:
 
 ```cpp
 #include <SPI.h>
 #include <DABShield.h>
 
-constexpr uint8_t DAB_CS = 8; // Use the chip-select pin wired to your shield.
-constexpr uint8_t BAND_DAB = 0;
+#if defined(ARDUINO_ARCH_ESP32)
+const byte DAB_CS = 12;     // WeMos D1 R32
+#else
+const byte DAB_CS = 8;      // UNO / UNO R4
+#endif
 
-DAB Dab;
+void DABSpiMsg(unsigned char *data, uint32_t len)
+{
+  SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(DAB_CS, LOW);
+  SPI.transfer(data, len);  // sends data[] and puts the reply back in data[]
+  digitalWrite(DAB_CS, HIGH);
+  SPI.endTransaction();
+}
+```
 
-void RadioInfoUpdated();
+Then, in `setup()`, before anything else that uses the radio:
+
+```cpp
+  pinMode(DAB_CS, OUTPUT);
+  digitalWrite(DAB_CS, HIGH);
+  SPI.begin();
+```
+
+You never call `DABSpiMsg()` yourself; the library does.
+
+---
+
+## 3. Your first DAB radio
+
+This sketch searches every DAB channel, stops at the first multiplex it finds, prints the list of stations, and plays the first one. It prints the station's text as it arrives. Upload it, open the Serial Monitor at 115200 baud, and plug in headphones or speakers.
+
+```cpp
+#include <SPI.h>
+#include <DABShield.h>
+
+#if defined(ARDUINO_ARCH_ESP32)
+const byte DAB_CS = 12;     // WeMos D1 R32: the shield's D8 is GPIO12
+#else
+const byte DAB_CS = 8;      // UNO / UNO R4
+#endif
+
+DAB Dab;                    // the radio
+
+// The library calls this whenever it needs to talk to the radio chip.
+void DABSpiMsg(unsigned char *data, uint32_t len)
+{
+  SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(DAB_CS, LOW);
+  SPI.transfer(data, len);  // sends data[] and puts the reply back in data[]
+  digitalWrite(DAB_CS, HIGH);
+  SPI.endTransaction();
+}
+
+// The library calls this when the station sends new text.
+void NewText()
+{
+  Serial.print(F("Text: "));
+  Serial.println(Dab.ServiceData);
+}
 
 void setup()
 {
   Serial.begin(115200);
+  while (!Serial) {}
 
   pinMode(DAB_CS, OUTPUT);
   digitalWrite(DAB_CS, HIGH);
   SPI.begin();
 
-  Dab.setCallback(RadioInfoUpdated);
-  Dab.begin(BAND_DAB);
-
+  Dab.setCallback(NewText);
+  Dab.begin();              // start in DAB mode
   if (Dab.error != 0)
   {
-    Serial.print(F("DABShield initialisation error: "));
-    Serial.println(Dab.error);
+    Serial.println(F("DAB Shield not found - check it is plugged in"));
+    while (true) {}
   }
+  Dab.vol(40);              // 0 = silent, 63 = loudest
+
+  // Try every DAB channel until we find one with stations on it.
+  for (uint8_t ch = 0; ch < DAB_FREQS; ch++)
+  {
+    Dab.tune(ch);
+    if (Dab.servicevalid() && Dab.numberofservices > 0)
+    {
+      Serial.print(F("Found "));
+      Serial.print(Dab.Ensemble);
+      Serial.print(F(" at "));
+      Serial.print(Dab.freq_khz(ch));
+      Serial.println(F(" kHz"));
+      break;
+    }
+  }
+
+  if (Dab.numberofservices == 0)
+  {
+    Serial.println(F("No DAB found - check the aerial"));
+    while (true) {}
+  }
+
+  for (uint8_t i = 0; i < Dab.numberofservices; i++)
+  {
+    Serial.print(i);
+    Serial.print(F(": "));
+    Serial.println(Dab.service[i].Label);
+  }
+
+  Dab.set_service(0);       // play the first station in the list
+  Serial.print(F("Playing "));
+  Serial.println(Dab.service[0].Label);
 }
 
 void loop()
 {
-  Dab.task();
+  Dab.task();               // must be called all the time: it collects the text
 }
+```
 
-void RadioInfoUpdated()
-{
-  Serial.println(Dab.ServiceData);
-}
+What to notice:
+- `Dab.begin()` powers up the radio chip and loads its firmware. It takes about a second.
+- `Dab.tune(ch)` tunes to a multiplex and fills in `Dab.Ensemble`, `Dab.numberofservices` and `Dab.service[]`.
+- `Dab.set_service(0)` starts the audio.
+- `Dab.task()` in `loop()` is what makes the text arrive. If `loop()` is busy elsewhere for a long time (for example with long `delay()` calls), text and pictures are missed.
+
+---
+
+## 4. Your first FM radio
+
+The same shield is also an FM radio with RDS (the station name and text on FM). Type `u` or `d` in the Serial Monitor to search up or down.
+
+```cpp
+#include <SPI.h>
+#include <DABShield.h>
+
+#if defined(ARDUINO_ARCH_ESP32)
+const byte DAB_CS = 12;
+#else
+const byte DAB_CS = 8;
+#endif
+
+DAB Dab;
 
 void DABSpiMsg(unsigned char *data, uint32_t len)
 {
@@ -86,289 +218,639 @@ void DABSpiMsg(unsigned char *data, uint32_t len)
   digitalWrite(DAB_CS, HIGH);
   SPI.endTransaction();
 }
-```
 
-`Dab.task()` must be called repeatedly from `loop()` (or an equivalent regularly scheduled task). It polls the receiver and dispatches service-data callbacks. Do not call `DABSpiMsg()` from application code; it is the SPI transport hook used by the library.
-
-## SPI connection
-
-The sketch must provide this function:
-
-```cpp
-void DABSpiMsg(unsigned char *data, uint32_t len);
-```
-
-The library passes a command or response buffer to this function. The implementation must transfer exactly `len` bytes in place: transmit the bytes in `data` and replace them with the received bytes. The bundled examples use SPI mode 0, MSB first, and start at 2 MHz.
-
-The chip-select pin is selected by the sketch and must match the wiring. The examples commonly use pin 8 on non-ESP32 boards and pin 12 on ESP32 boards; these are example conventions, not a substitute for checking the shield and board pinout.
-
-Some SAMD and SAM examples use software/bit-banged SPI, enabled by defining `DAB_SPI_BITBANG` in the sketch. Follow the pin setup in `DABApp` or `DABLCD` if using that configuration.
-
-The optional custom-pin overload configures the receiver's interrupt, reset and power-enable pins:
-
-```cpp
-Dab.begin(band, interruptPin, resetPin, powerEnablePin);
-```
-
-It does not configure SPI chip select or SPI data/clock pins; those remain the application's responsibility.
-
-## DAB operation
-
-### Select DAB mode
-
-```cpp
-Dab.begin();       // Same as begin(0): DAB
-Dab.begin(0);      // DAB
-```
-
-`begin()` initializes the receiver and detects the DABShield Pro codec when present. Call it after setting up SPI. The `band` argument is `0` for DAB or `1` for FM. Reinitializing with `begin()` switches modes.
-
-### Tune an ensemble
-
-DAB tuning uses a **frequency-table index**, not a frequency in kHz. The library provides 37 Band III entries:
-
-```cpp
-for (uint8_t index = 0; index < DAB_FREQS; ++index)
+// Called when the RDS name or text changes.
+void RdsChanged()
 {
-  Dab.tune(index);
+  Serial.print(Dab.ps);           // station name, 8 characters
+  Serial.print(F("  "));
+  Serial.println(Dab.ServiceData); // radio text
+}
+
+void ShowFrequency()
+{
+  Serial.print(Dab.freq / 100);    // freq is in 10 kHz steps: 9380 = 93.80 MHz
+  Serial.print('.');
+  Serial.print((Dab.freq % 100) / 10);
+  Serial.println(F(" MHz"));
+}
+
+void setup()
+{
+  Serial.begin(115200);
+  while (!Serial) {}
+
+  pinMode(DAB_CS, OUTPUT);
+  digitalWrite(DAB_CS, HIGH);
+  SPI.begin();
+
+  Dab.setCallback(RdsChanged);
+  Dab.begin(1);                    // 1 = FM
+  Dab.vol(40);
+
+  Dab.tune((uint16_t)9380);        // 93.80 MHz
+  ShowFrequency();
+}
+
+void loop()
+{
+  Dab.task();
+
+  if (Serial.available())
+  {
+    char c = Serial.read();
+    if (c == 'u') { Dab.seek(1, 1); ShowFrequency(); }  // seek up, wrap round
+    if (c == 'd') { Dab.seek(0, 1); ShowFrequency(); }  // seek down
+  }
+}
+```
+
+> **`tune()` does two jobs.** Given a `uint8_t`, it tunes a DAB channel. Given a `uint16_t`, it tunes FM. A plain number such as `Dab.tune(29)` won't compile, because the compiler can't tell which one you mean. Write `Dab.tune((uint8_t)29)` for DAB and `Dab.tune((uint16_t)9380)` for FM. A variable declared as `uint8_t` or `uint16_t` works without the brackets.
+
+---
+
+## 5. Function reference
+
+In the examples, `Dab` is the radio object, created once at the top of the sketch:
+
+```cpp
+DAB Dab;
+```
+
+### Quick reference
+
+All the functions on one screen. Click a name for its full explanation and an example.
+
+| Function | What it does |
+|---|---|
+| **Starting** | |
+| [`Dab.begin()`](#dabbegin--dabbeginband) | Start the radio in DAB mode; `Dab.begin(1)` for FM |
+| [`Dab.begin(band, int, reset, power)`](#dabbeginband-interruptpin-resetpin-powerpin) | The same, with your own control pins |
+| [`Dab.end()`](#dabend) | Switch the radio off |
+| [`Dab.task()`](#dabtask) | Call all the time in `loop()`: collects text and pictures |
+| **DAB** | |
+| [`Dab.tune((uint8_t)channel)`](#dabtunechannel-dab) | Tune a multiplex, channel 0–37, and read its station list |
+| [`Dab.servicevalid()`](#dabservicevalid) | `true` if there's a usable DAB signal |
+| [`Dab.set_service(number)`](#dabset_servicenumber) | Play a station from the list |
+| [`Dab.tuneservice(channel, serviceID, compID)`](#dabtuneservicechannel-serviceid-componentid) | Go straight to a saved station (presets) |
+| [`Dab.freq_khz(channel)`](#dabfreq_khzchannel) | A channel's frequency in kHz |
+| **FM** | |
+| [`Dab.tune((uint16_t)frequency)`](#dabtunefrequency-fm) | Tune FM, in 10 kHz steps (9380 = 93.8 MHz) |
+| [`Dab.seek(direction, wrap)`](#dabseekdirection-wrap) | Search up (1) or down (0) for the next station |
+| **Information** | |
+| [`Dab.status()`](#dabstatus) | Update the signal and audio variables |
+| [`Dab.status(serviceID, compID)`](#dabstatusserviceid-componentid) | The same, for a particular station |
+| [`Dab.time(&t)`](#dabtimet) | Read the DAB date and time (UTC). Returns `false` when it worked |
+| **Sound** | |
+| [`Dab.vol(level)`](#dabvollevel) | Volume, 0 to 63 |
+| [`Dab.mute(left, right)`](#dabmuteleft-right) | Mute either channel |
+| [`Dab.mono(on)`](#dabmonoon) | Mono or stereo |
+| [`Dab.speaker(output)`](#dabspeakeroutput-dab-shield-v3-only) | v3 only: `SPEAKER_NONE`, `SPEAKER_STEREO` or `SPEAKER_DIFF` |
+| [`Dab.bass()`, `mid()`, `treble()`](#dabbasslevel-dabmidlevel-dabtreblelevel-dab-shield-v3-only) | v3 only: tone, −12 to +12 |
+| [`Dab.digitalouput(on)`](#dabdigitalouputon-boards-before-v3-only) | Boards before v3: I2S digital audio output |
+| **Text** | |
+| [`Dab.printText(out, text, charset, format)`](#dabprinttextout-text-charset-format) | Print station names and text with the right letters (ü, é, ß…) |
+| [`Dab.convertText(dest, size, text, charset, format)`](#dabconverttextdest-size-text-charset-format) | The same, into a char array of your own |
+| **Callbacks** | |
+| [`Dab.setCallback(function)`](#dabsetcallbackfunction) | Your function is called when new text or RDS arrives |
+| [`Dab.setDLPlusCallback(function)`](#dabsetdlpluscallbackfunction-not-on-the-original-uno) | Not on the original UNO: called when the song title or artist changes |
+| [`Dab.slideshow(buffer, size, function)`](#7-slideshow-pictures) | Your function is called with each slideshow picture |
+| **Your sketch provides** | |
+| [`DABSpiMsg(data, len)`](#the-one-function-you-must-write-dabspimsg) | Sends bytes to the radio chip over SPI |
+
+And the variables you can read, e.g. `Dab.Ensemble` (full details in [section 6](#6-information-the-library-gives-you)):
+
+| Group | Variables |
+|---|---|
+| [Multiplex and stations](#the-multiplex-and-its-stations-dab) | `Ensemble`, `EnsembleID`, `ECC`, `freq_index`, `numberofservices`, `service[n].Label`, `service[n].ServiceID`, `service[n].CompID`, `EnsembleCharset`, `service[n].Charset` |
+| [Text](#text) | `ServiceData`, `ServiceDataCharset`, `Title`, `Artist`, `ps`, `pi`, `pty` |
+| [Signal and audio](#signal-and-audio-updated-by-status) | `signalstrength`, `snr`, `quality`, `valid`, `freq`, `bitrate`, `samplerate`, `dabplus`, `mode`, `type` |
+| [FM clock](#dabtimet) | `Year`, `Months`, `Days`, `Hours`, `Minutes` |
+| [The radio](#the-radio-itself) | `error`, `Pro`, `PartNo`, `VerMajor`, `VerMinor`, `VerBuild`, `LibMajor`, `LibMinor` |
+
+### Starting and stopping
+
+#### `Dab.begin()` / `Dab.begin(band)`
+
+Powers up the radio chip and loads its firmware. Call it once in `setup()`, after `SPI.begin()`.
+
+| `band` | Mode |
+|---|---|
+| `0` (or no value) | DAB |
+| `1` | FM |
+
+```cpp
+Dab.begin();      // DAB
+Dab.begin(1);     // FM
+```
+
+To switch between DAB and FM later, call `begin()` again with the other band. It restarts the chip (about a second).
+
+`begin()` also checks for the audio processor and speaker amplifier (every DAB Shield v3 has them; earlier boards don't) and sets `Dab.Pro` to `true` if it finds them. The name `Pro` dates from when a separate Pro version was planned. Afterwards, `Dab.error` is `0` if all went well.
+
+```cpp
+Dab.begin();
+if (Dab.error != 0)
+{
+  Serial.println(F("Radio did not start"));
+}
+if (Dab.Pro)
+{
+  Serial.println(F("Audio processor and amplifier found"));
+}
+```
+
+#### `Dab.begin(band, interruptPin, resetPin, powerPin)`
+
+The same, but for when you've wired the shield's interrupt, reset and power pins to different Arduino pins (see [Wiring and pins](#2-wiring-and-pins)). The chip-select pin is set in your `DABSpiMsg()`, not here.
+
+```cpp
+Dab.begin(0, 3, 7, 6);   // DAB; interrupt on D3, reset on D7, power on D6
+```
+
+#### `Dab.end()`
+
+Switches the radio chip off to save power. Call `begin()` to start it again.
+
+```cpp
+Dab.end();
+```
+
+#### `Dab.task()`
+
+Collects the station text, RDS and pictures from the radio, and calls your callback functions when something new arrives. Put it in `loop()` and keep `loop()` moving.
+
+```cpp
+void loop()
+{
+  Dab.task();
+  // ... the rest of your loop, without long delays
+}
+```
+
+### DAB tuning
+
+#### `Dab.tune(channel)` (DAB)
+
+Tunes to a DAB multiplex. `channel` is a number from 0 to 37, not a frequency; see the [channel table](#8-dab-channel-table). For example, 12B is channel 29.
+
+When it finishes, these are filled in:
+- `Dab.Ensemble`: the multiplex name, e.g. "BBC National DAB"
+- `Dab.numberofservices`: how many stations it carries
+- `Dab.service[]`: the stations themselves
+- `Dab.EnsembleID` and `Dab.ECC`: the multiplex's identity numbers
+
+If nothing is on that channel, `numberofservices` is `0`.
+
+```cpp
+Dab.tune((uint8_t)29);            // 12B
+Serial.println(Dab.Ensemble);
+Serial.println(Dab.numberofservices);
+```
+
+The station list is sorted A to Z. So `service[3]` is always the same station on a given multiplex, unless the broadcaster adds or removes stations.
+
+#### `Dab.servicevalid()`
+
+Returns `true` if the radio is receiving a usable DAB signal on the current channel. It's useful when scanning:
+
+```cpp
+for (uint8_t ch = 0; ch < DAB_FREQS; ch++)
+{
+  Dab.tune(ch);
   if (Dab.servicevalid())
   {
-    Serial.println(Dab.Ensemble);
-    Serial.print(F("Frequency (kHz): "));
-    Serial.println(Dab.freq_khz(index));
-    break;
-  }
-}
-```
-
-`Dab.freq_khz(index)` returns the frequency for a valid index, or `0` if the index is out of range. `DAB_FREQS` is the number of supported table entries.
-
-An invalid index passed to `tune(uint8_t)` or `tuneservice()` is ignored and sets `Dab.error` to `0x80`; no DAB tune command is sent.
-
-### Find and select services
-
-After a successful ensemble tune, `Dab.numberofservices` and `Dab.service[]` contain the discovered services:
-
-```cpp
-Dab.tune(0);
-
-if (Dab.servicevalid())
-{
-  for (uint8_t i = 0; i < Dab.numberofservices; ++i)
-  {
-    Serial.print(i);
+    Serial.print(F("Multiplex on channel "));
+    Serial.print(ch);
     Serial.print(F(": "));
-    Serial.println(Dab.service[i].Label);
-  }
-
-  if (Dab.numberofservices > 0)
-  {
-    Dab.set_service(0);
+    Serial.println(Dab.Ensemble);
   }
 }
 ```
 
-`set_service(index)` selects an entry in the current `service[]` list. Check that the index is less than `numberofservices` before calling it.
+#### `Dab.set_service(number)`
 
-Use `tuneservice()` when a service's frequency index, service ID and component ID have already been saved:
+Plays a station from the current multiplex's list. `number` is its position in `Dab.service[]`: 0, 1, 2 and so on. Always tune first, and check that the number is less than `Dab.numberofservices`.
 
 ```cpp
-Dab.tuneservice(freqIndex, serviceID, componentID);
+Dab.tune((uint8_t)29);
+if (Dab.numberofservices > 2)
+{
+  Dab.set_service(2);             // third station in the list
+}
 ```
 
-Service order can change after rescanning or retuning. Persist the service identifiers and frequency rather than assuming a service will always have the same array index.
+#### `Dab.tuneservice(channel, serviceID, componentID)`
 
-### Service validity
+Goes straight to a station you saved earlier, for example a preset in EEPROM. It's quicker than `tune()` followed by `set_service()` because it skips reading the station list. Save these three values while a station is playing:
 
 ```cpp
-bool found = Dab.servicevalid();
+// saving a preset
+uint8_t  presetChannel = Dab.freq_index;
+uint32_t presetService = Dab.service[2].ServiceID;
+uint32_t presetComp    = Dab.service[2].CompID;
+
+// recalling it later
+Dab.tuneservice(presetChannel, presetService, presetComp);
 ```
 
-Checks the receiver's current DAB signal/service status. It is commonly used after `tune()` while scanning frequencies.
+Save the IDs, not the list position. IDs never change, but a list position can shift if a station is added to the multiplex.
 
-## FM operation
+> **Note:** after `tuneservice()`, `Dab.service[]` and `Dab.Ensemble` are empty, because the list wasn't read. If you need the list as well, use `tune()` then `set_service()`.
 
-### Select FM and tune
+#### `Dab.freq_khz(channel)`
+
+Returns a DAB channel's frequency in kHz, or `0` if the number is not a valid channel.
 
 ```cpp
-constexpr uint8_t BAND_FM = 1;
-
-Dab.begin(BAND_FM);
-Dab.tune((uint16_t)8750); // 87.50 MHz
+Serial.println(Dab.freq_khz(29));   // 225648 (12B is 225.648 MHz)
 ```
 
-FM tuning uses units of **10 kHz**: `8750` means 87.50 MHz and `10790` means 107.90 MHz. Use a `uint16_t` value or cast when calling the FM overload; the DAB overload takes a `uint8_t` frequency-table index.
+`DAB_FREQS` is the number of channels (38).
 
-### Seek
+### FM tuning
+
+#### `Dab.tune(frequency)` (FM)
+
+Tunes FM. The frequency is in steps of 10 kHz: **multiply MHz by 100**. So 87.5 MHz is `8750`, 93.8 MHz is `9380` and 107.9 MHz is `10790`. Call `Dab.begin(1)` first.
 
 ```cpp
-bool stationFound = Dab.seek(1, 1); // Seek up, wrap at band edge
+Dab.tune((uint16_t)9380);           // 93.8 MHz
 ```
 
-- `dir`: `1` seeks up; `0` seeks down.
-- `wrap`: nonzero wraps at the band edge; `0` stops at the edge.
-- Returns the receiver's FM station-valid result after seeking.
+The RDS name and text are cleared when you tune, then fill in as they arrive.
 
-### FM status and RDS
+#### `Dab.seek(direction, wrap)`
+
+Searches for the next FM station and stops on it.
+- `direction`: `1` = up, `0` = down.
+- `wrap`: `1` = jump to the other end of the band when the end is reached; `0` = stop at the end.
+
+It returns `true` if it found a station. The new frequency is in `Dab.freq`.
 
 ```cpp
-bool stationValid = Dab.status();
+if (Dab.seek(1, 1))
+{
+  Serial.println(Dab.freq);         // e.g. 9380
+}
 ```
 
-In FM mode, `status()` refreshes reception information and returns the FM `valid` flag. FM RDS data is made available through the public fields `pi`, `ps` and `pty`; service text is in `ServiceData`.
+### Signal and station information
 
-## Audio controls
+#### `Dab.status()`
+
+Reads the latest signal and audio details into the `Dab` variables:
+
+- **DAB:** `signalstrength`, `snr`, `quality`, `bitrate`, `samplerate`, `mode`, `dabplus`, `type` and `pty` for the station that's playing. Always returns `true`.
+- **FM:** `signalstrength`, `snr`, `freq` and `valid`. Returns `true` if there's a station.
+
+Call it now and then, e.g. once a second, not on every pass of `loop()`.
 
 ```cpp
-Dab.vol(32);                   // Volume: 0 (minimum) through 63 (maximum)
-Dab.mute(true, true);           // Mute both channels
-Dab.mute(false, false);         // Unmute both channels
-Dab.mute(true, false);          // Mute left only
-Dab.mono(true);                 // Mono
-Dab.mono(false);                // Stereo
-Dab.speaker(SPEAKER_STEREO);    // Pro speaker output configuration
+Dab.status();
+Serial.print(F("Signal "));
+Serial.print(Dab.signalstrength);
+Serial.print(F(" dBuV, quality "));
+Serial.print(Dab.quality);
+Serial.print(F("%, "));
+Serial.print(Dab.bitrate);
+Serial.println(Dab.dabplus ? F(" kbit/s DAB+") : F(" kbit/s DAB"));
 ```
 
-`speaker()` selects `SPEAKER_NONE`, `SPEAKER_DIFF` or `SPEAKER_STEREO`. The built-in speaker codec controls (`speaker`, `bass`, `mid` and `treble`) apply to DABShield Pro. Bass, mid and treble accept levels from `-12` to `12`.
+#### `Dab.status(serviceID, componentID)`
 
-For non-Pro shields, `digitalouput(true)` enables the receiver's digital audio output in I2S master mode; `digitalouput(false)` disables it. The API spelling is `digitalouput` (with the `u` before `t`), matching the existing library.
-
-## Callbacks and slideshow images
-
-### Service-data callback
-
-Register a callback with the signature `void callback(void)`:
+The DAB version of `status()` for a particular station, rather than the one last chosen. Returns `false` in FM mode.
 
 ```cpp
-void ServiceDataUpdated()
+Dab.status(Dab.service[0].ServiceID, Dab.service[0].CompID);
+```
+
+#### `Dab.time(&t)`
+
+Reads the date and time broadcast on DAB into a `DABTime`. The time is UTC, so add an hour during British Summer Time.
+
+> **Watch out:** `time()` returns `false` when it **worked**. It's an old quirk, kept so that existing sketches don't break.
+
+```cpp
+DABTime t;
+if (Dab.time(&t) == false)          // false = success
+{
+  char text[20];
+  sprintf(text, "%02d/%02d/%04d %02d:%02d", t.Days, t.Months, t.Year, t.Hours, t.Minutes);
+  Serial.println(text);
+}
+```
+
+On FM, the RDS clock arrives by itself in `Dab.Year`, `Dab.Months`, `Dab.Days`, `Dab.Hours` and `Dab.Minutes`, already converted to local time.
+
+### Sound
+
+#### `Dab.vol(level)`
+
+Sets the volume from `0` (silent) to `63` (loudest).
+
+```cpp
+Dab.vol(40);
+```
+
+#### `Dab.mute(left, right)`
+
+Mutes the left and/or right channel. `true` = muted.
+
+```cpp
+Dab.mute(true, true);     // silence
+Dab.mute(false, false);   // sound back on
+```
+
+#### `Dab.mono(on)`
+
+`true` mixes both channels into mono; `false` gives stereo. Mono can help on a weak FM station.
+
+```cpp
+Dab.mono(true);
+```
+
+#### `Dab.speaker(output)` (DAB Shield v3 only)
+
+Chooses how the built-in 1 W class-D amplifier drives the speakers:
+
+| Value | Use |
+|---|---|
+| `SPEAKER_NONE` | speakers off (headphones only) |
+| `SPEAKER_STEREO` | two speakers, left and right |
+| `SPEAKER_DIFF` | one speaker driven from both outputs, for more volume |
+
+```cpp
+Dab.speaker(SPEAKER_STEREO);
+```
+
+#### `Dab.bass(level)`, `Dab.mid(level)`, `Dab.treble(level)` (DAB Shield v3 only)
+
+Tone controls, from `-12` to `+12`. `0` is flat.
+
+Older boards (v2.x and earlier) have no speaker amplifier or tone controls, so `speaker()`, `bass()`, `mid()` and `treble()` do nothing on them. Your sketch still works unchanged, and `vol()` works on every board.
+
+```cpp
+Dab.bass(6);
+Dab.treble(-3);
+```
+
+#### `Dab.digitalouput(on)` (boards before v3 only)
+
+On boards before v3, turns on the digital audio (I2S) output on the shield's 4-pin header, for an external DAC or amplifier. (The spelling `digitalouput` is how the function has always been named.)
+
+On a DAB Shield v3 you don't need it, and it does nothing: the 4-pin I2S connector always carries the digital audio, on its way from the radio chip to the audio processor.
+
+```cpp
+Dab.digitalouput(true);
+```
+
+### Letters and accents
+
+Stations send names and text in one of a few character sets. Most UK stations use the older EBU Latin set; many others use UTF-8. If you print the text without converting it, letters such as ü, é or ß can come out as wrong symbols.
+
+The library remembers which character set goes with each piece of text (`Dab.EnsembleCharset`, `Dab.service[n].Charset`, `Dab.ServiceDataCharset`). These two functions turn the text into what your display needs:
+
+| Format | Use it for |
+|---|---|
+| `DAB_TEXT_UTF8` (the default) | the Serial Monitor, web pages, displays with UTF-8 fonts |
+| `DAB_TEXT_PLAIN` | displays with plain letters only, such as most small LCDs and Adafruit GFX fonts: ü → u, ß → ss, € → EUR |
+| `DAB_TEXT_EBU` | one byte per letter: ASCII plus the EBU Latin codes 0x80–0xFF, for your own table of display characters (DABLCD does this for its accented letters) |
+
+#### `Dab.printText(out, text, charset, format)`
+
+Prints straight to anything that can print: `Serial`, an LCD, a colour screen. It needs no extra memory, so it suits the original UNO.
+
+```cpp
+Dab.printText(Serial, Dab.ServiceData, Dab.ServiceDataCharset);
+Dab.printText(lcd, Dab.service[i].Label, Dab.service[i].Charset, DAB_TEXT_PLAIN);
+```
+
+FM text (RDS) uses the same EBU Latin letters: `Dab.printText(Serial, Dab.ps, DAB_CHARSET_EBU);`
+
+#### `Dab.convertText(dest, size, text, charset, format)`
+
+The same, into a char array of your own. It never writes more than `size` bytes (including the final `'\0'`) and never cuts a letter in half. It returns the length of the new text.
+
+```cpp
+char name[17];
+Dab.convertText(name, sizeof(name), Dab.Ensemble, Dab.EnsembleCharset, DAB_TEXT_PLAIN);
+tft.drawString(name, 20, 20);
+```
+
+Tip: don't change `Dab.ServiceData` itself, for example to remove spaces. Convert it into your own array and change that: the library still needs the original for DL+.
+
+### Callbacks: being told when something arrives
+
+#### `Dab.setCallback(function)`
+
+Gives the library a function of yours to call when:
+- **DAB:** the station sends new text (`Dab.ServiceData`)
+- **FM:** the RDS name or text changes (`Dab.ps`, `Dab.ServiceData`, `Dab.pi`, `Dab.pty`)
+
+The function is called from inside `Dab.task()`, so it's safe to print or update a display there. Keep it short.
+
+```cpp
+void NewText()
 {
   Serial.println(Dab.ServiceData);
 }
 
 void setup()
 {
-  // Set up SPI first.
-  Dab.setCallback(ServiceDataUpdated);
+  // ... SPI set up ...
+  Dab.setCallback(NewText);
   Dab.begin();
 }
 ```
 
-Call `Dab.task()` regularly to process receiver events and invoke the callback. The callback may be used for DAB service text and FM RDS updates. Keep callback work short; copy any data needed later rather than keeping pointers into receiver/library buffers.
+#### `Dab.setDLPlusCallback(function)` (not on the original UNO)
 
-### DAB slideshow callback
+Many stations add DL+ tags to their text. The tags mark which part of the text is the song title and which part is the artist. The library puts them in `Dab.Title` and `Dab.Artist`, and calls your function when either one changes.
 
-Register a caller-owned buffer and callback before tuning to a DAB service:
+Both are always UTF-8. They are empty when the station doesn't send DL+, and they are cleared during news or talk, when the station says no song is playing.
 
 ```cpp
-constexpr size_t IMAGE_BUFFER_SIZE = 48 * 1024;
-uint8_t imageBuffer[IMAGE_BUFFER_SIZE];
-
-void ShowImage(uint8_t *image, uint32_t size, ImageType type)
+void NowPlaying()
 {
-  if (type == DAB_JPEG)
-  {
-    // Decode or display image[0..size) here.
-  }
+  Serial.print(Dab.Artist);
+  Serial.print(" - ");
+  Serial.println(Dab.Title);
 }
 
 void setup()
 {
-  // Set up SPI first.
-  Dab.slideshow(imageBuffer, sizeof(imageBuffer), ShowImage);
+  // ... SPI set up ...
+  Dab.setCallback(NewText);
+  Dab.setDLPlusCallback(NowPlaying);
   Dab.begin();
 }
 ```
 
-The buffer must remain valid for as long as the library uses it. The image data is assembled in this buffer and reused; consume or copy it during the callback. The current library invokes the callback for complete JPEG and PNG slideshow objects that fit the supplied buffer. JPEG, PNG, GIF and BMP enum values exist, but the current parser dispatches JPEG and PNG images.
+DL+ needs about 140 bytes of memory, more than the original UNO can spare, so it is left out there. If your sketch must also build for the original UNO, put the DL+ parts between `#ifdef DAB_DLPLUS` and `#endif`.
 
-## API reference
+#### `Dab.slideshow(buffer, size, function)`
 
-| Method | Description |
+See [Slideshow pictures](#7-slideshow-pictures).
+
+---
+
+## 6. Information the library gives you
+
+These are ordinary variables inside `Dab`: read them directly, e.g. `Dab.Ensemble`.
+
+### The multiplex and its stations (DAB)
+
+| Variable | What it holds | Example |
+|---|---|---|
+| `Ensemble` | multiplex name (16 characters) | `"BBC National DAB"` |
+| `EnsembleID` | multiplex identity number | `0xCE15` |
+| `ECC` | country code (UK = `0xE1`) | `0xE1` |
+| `freq_index` | channel number currently tuned | `29` |
+| `numberofservices` | how many stations are in `service[]` | `15` |
+| `service[n].Label` | station name (16 characters) | `"BBC Radio 2"` |
+| `service[n].ServiceID` | station identity, for presets | |
+| `service[n].CompID` | component identity, for presets | |
+| `service[n].Freq` | channel number of the station | |
+| `EnsembleCharset` | character set of `Ensemble` (see [Letters and accents](#letters-and-accents)) | `DAB_CHARSET_EBU` |
+| `service[n].Charset` | character set of the station name | `DAB_CHARSET_UTF8` |
+
+The list holds up to 24 stations on the original UNO (to save memory) and 32 on other boards.
+
+### Text
+
+| Variable | What it holds |
 |---|---|
-| `DAB()` | Creates a receiver object. |
-| `begin()` | Initializes in DAB mode. |
-| `begin(band)` | Initializes in DAB (`0`) or FM (`1`) mode. |
-| `begin(band, interruptPin, resetPin, powerEnablePin)` | Initializes using custom receiver control pins. |
-| `end()` | Turns off the receiver power-enable output. |
-| `task()` | Polls for receiver events and dispatches callbacks. Call regularly. |
-| `setCallback(callback)` | Registers the service-data callback. |
-| `tune(uint8_t freqIndex)` | Tunes to a DAB frequency-table index. |
-| `tune(uint16_t frequency10kHz)` | Tunes to an FM frequency in 10 kHz units. |
-| `tuneservice(freqIndex, serviceID, compID)` | Tunes directly to a known DAB service. |
-| `set_service(index)` | Selects a service from the current DAB service list. |
-| `servicevalid()` | Returns whether the current DAB reception has a valid service. |
-| `seek(direction, wrap)` | Seeks to an FM station; returns station validity. |
-| `status()` | Refreshes current reception information; returns FM validity in FM mode and `true` in DAB mode. |
-| `status(serviceID, compID)` | Refreshes DAB information for the specified service; returns `false` in FM mode. |
-| `time(DABTime *time)` | Reads the receiver's DAB time into a `DABTime`. See the return-value note below. |
-| `freq_khz(index)` | Returns a DAB table frequency in kHz, or `0` for an invalid index. |
-| `vol(level)` | Sets volume from 0 to 63. |
-| `mute(left, right)` | Independently mutes the left and right channels. |
-| `mono(enable)` | Enables or disables mono output. |
-| `speaker(value)` | Selects Pro speaker output configuration. |
-| `bass(level)`, `mid(level)`, `treble(level)` | Set Pro codec equalizer levels from -12 to 12. |
-| `digitalouput(enable)` | Enables/disables non-Pro digital output (I2S master mode when enabled). |
-| `slideshow(buffer, size, callback)` | Registers the image assembly buffer and slideshow callback. |
+| `ServiceData` | DAB: the station's text (DLS). FM: the RDS radio text |
+| `ServiceDataCharset` | DAB: character set of `ServiceData` (FM text is always EBU Latin). See [Letters and accents](#letters-and-accents) |
+| `Title`, `Artist` | DAB: song title and artist from DL+, always UTF-8 (not on the original UNO) |
+| `ps` | FM: RDS station name (8 characters) |
+| `pi` | FM: RDS station identity code |
+| `pty` | programme type, 0–31 (e.g. 1 = News, 10 = Pop Music, 14 = Serious Classical) |
 
-**`time()` return-value compatibility note:** The current implementation returns `false` after reading time successfully and `true` if passed a null pointer. Check the pointer before calling and use a non-null `DABTime` object. This legacy return convention may be corrected in a future API version.
+### Signal and audio (updated by `status()`)
 
-## Data types and public fields
+| Variable | What it holds |
+|---|---|
+| `signalstrength` | signal level in dBµV |
+| `snr` | signal-to-noise ratio in dB |
+| `quality` | DAB only: reception quality in %. Below about 25% the sound breaks up |
+| `valid` | FM: `true` if a station is tuned |
+| `freq` | FM: current frequency in 10 kHz steps |
+| `bitrate` | DAB: audio bit rate in kbit/s, e.g. 128 |
+| `samplerate` | DAB: audio sample rate in Hz, e.g. 48000 |
+| `dabplus` | DAB: `true` for DAB+, `false` for older DAB |
+| `mode` | DAB: `MONO`, `STEREO`, `JOINT_STEREO` or `DUAL` |
+| `type` | DAB: `SERVICE_AUDIO` or `SERVICE_DATA` |
 
-### Enums
+### The radio itself
+
+| Variable | What it holds |
+|---|---|
+| `error` | `0` if the last command worked; `0x80` = timed out or bad channel number |
+| `Pro` | `true` when the board has the audio processor and amplifier (every v3 board) |
+| `PartNo` | radio chip, e.g. `4684` |
+| `VerMajor`, `VerMinor`, `VerBuild` | radio chip firmware version |
+| `LibMajor`, `LibMinor` | library version |
+
+---
+
+## 7. Slideshow pictures
+
+Some DAB stations send pictures alongside the audio: album covers, presenter photos or logos. The library puts each picture together and hands it to your function as a JPEG or PNG file in memory. Drawing it is up to your sketch. The **DABSlideShow** example does this on a 480 × 320 colour screen.
+
+Pictures can be up to about 50 KB, so this needs a board with plenty of memory, such as the ESP32 (it won't fit on the original UNO).
 
 ```cpp
-enum DABSpeaker { SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO };
-enum ServiceType { SERVICE_NONE, SERVICE_AUDIO, SERVICE_DATA };
-enum AudioMode { DUAL, MONO, STEREO, JOINT_STEREO };
-enum ImageType { DAB_GIF, DAB_JPEG, DAB_BMP, DAB_PNG };
+uint8_t picture[50 * 1024];        // pictures are put together in here
+
+void NewPicture(uint8_t *image, uint32_t size, ImageType type)
+{
+  Serial.print(type == DAB_JPEG ? F("JPEG ") : F("PNG "));
+  Serial.print(size);
+  Serial.println(F(" bytes"));
+  // Draw it now: the next picture reuses the same buffer.
+}
+
+void setup()
+{
+  // ... SPI set up ...
+  Dab.slideshow(picture, sizeof(picture), NewPicture);
+  Dab.begin();
+}
 ```
 
-### Service and time structures
+How it works:
+- Call `slideshow()` once, before tuning. Pass your buffer, its size and your function.
+- `type` is `DAB_JPEG` or `DAB_PNG`.
+- A picture bigger than the buffer is skipped.
+- Your function is called from inside `Dab.task()`. Draw or copy the picture before returning, because the next one uses the same buffer.
 
-```cpp
-typedef struct {
-  uint8_t Freq;
-  uint32_t ServiceID;
-  uint32_t CompID;
-  char Label[17];
-} DABService;
+Not every station sends pictures; many in the UK send none at all.
 
-typedef struct {
-  uint16_t Year;
-  uint8_t Months, Days, Hours, Minutes, Seconds;
-} DABTime;
-```
+---
 
-### Receiver fields
+## 8. DAB channel table
 
-Fields are public and updated as the receiver is queried or events are processed.
+The number to give `tune()` for each DAB channel:
 
-| Field(s) | Meaning |
-|---|---|
-| `Ensemble`, `EnsembleID`, `ECC` | Current DAB ensemble label, identifier and extended country code. |
-| `service[]`, `numberofservices` | Current ensemble service list and its length. `DAB_MAX_SERVICES` is 24 on AVR Uno and 32 on other targets. |
-| `ServiceData` | Current DAB service text or FM radio text. Buffer capacity is `DAB_MAX_SERVICEDATA_LEN` (128 bytes). |
-| `freq_index` | Current DAB frequency-table index. |
-| `freq` | Current FM frequency in 10 kHz units. |
-| `valid`, `signalstrength`, `snr`, `quality` | Current reception validity and receiver status values. |
-| `type`, `dabplus`, `bitrate`, `samplerate`, `mode`, `pty` | DAB service/audio information. |
-| `pi`, `ps`, `pty` | FM RDS program identifier, program service name and program type. |
-| `Year`, `Months`, `Days`, `Hours`, `Minutes` | Time values last read from the receiver. `time()` also fills a `DABTime`. |
-| `PartNo`, `ChipRevision`, `RomID`, `VerMajor`, `VerMinor`, `VerBuild` | Receiver part and firmware information. |
-| `LibMajor`, `LibMinor` | Library version numbers. |
-| `Pro`, `speakeroutput` | Whether a Pro codec was detected and its selected speaker output. |
-| `error` | Last reported command error. `0` indicates no reported error; `0x80` is used for timeout/invalid DAB frequency index. |
-| `imagebuffer`, `imagebuffersize` | Slideshow buffer pointer and capacity registered by `slideshow()`. |
+| No. | Channel | MHz | No. | Channel | MHz |
+|---|---|---|---|---|---|
+| 0 | 5A | 174.928 | 19 | 9D | 208.064 |
+| 1 | 5B | 176.640 | 20 | 10A | 209.936 |
+| 2 | 5C | 178.352 | 21 | 10B | 211.648 |
+| 3 | 5D | 180.064 | 22 | 10C | 213.360 |
+| 4 | 6A | 181.936 | 23 | 10D | 215.072 |
+| 5 | 6B | 183.648 | 24 | 11A | 216.928 |
+| 6 | 6C | 185.360 | 25 | 11B | 218.640 |
+| 7 | 6D | 187.072 | 26 | 11C | 220.352 |
+| 8 | 7A | 188.928 | 27 | 11D | 222.064 |
+| 9 | 7B | 190.640 | 28 | 12A | 223.936 |
+| 10 | 7C | 192.352 | 29 | 12B | 225.648 |
+| 11 | 7D | 194.064 | 30 | 12C | 227.360 |
+| 12 | 8A | 195.936 | 31 | 12D | 229.072 |
+| 13 | 8B | 197.648 | 32 | 13A | 230.784 |
+| 14 | 8C | 199.360 | 33 | 13B | 232.496 |
+| 15 | 8D | 201.072 | 34 | 13C | 234.208 |
+| 16 | 9A | 202.928 | 35 | 13D | 235.776 |
+| 17 | 9B | 204.640 | 36 | 13E | 237.488 |
+| 18 | 9C | 206.352 | 37 | 13F | 239.200 |
 
-The `DABService` and `DABTime` fields and all receiver status fields are ordinary public C++ members; they are not separate getter functions.
+In the UK, BBC National DAB is on 12B (29) everywhere, and the two national commercial multiplexes are mostly on 11D (27) and 11A (24). Local multiplexes vary by area. Search "DAB coverage" with your postcode to see which ones reach you.
 
-## Troubleshooting
+---
 
-- **`DABSpiMsg` not declared/defined:** provide exactly one `DABSpiMsg(unsigned char *, uint32_t)` implementation in the sketch.
-- **`Dab.error` is nonzero after initialization:** check SPI wiring, chip select, reset/power pins, shield connection and board voltage compatibility.
-- **No DAB services:** verify the antenna and reception, then scan valid indices from `0` through `DAB_FREQS - 1`. `servicevalid()` reports whether an ensemble was found.
-- **No callback data:** call `setCallback()` before tuning and call `task()` regularly.
-- **No slideshow callback:** register a sufficiently large image buffer and callback before tuning; the image must be a supported JPEG/PNG object that fits the buffer.
-- **Confusing DAB/FM overload:** use a `uint8_t` index for DAB and a `uint16_t` frequency in 10 kHz units for FM.
+## 9. Problems and answers
 
-For wiring diagrams and board-specific information, see the [DABShield circuit guide](https://www.dabshield.com/circuit). For working sketches, use the examples installed with the library.
+**"undefined reference to DABSpiMsg" when compiling**
+Your sketch is missing the `DABSpiMsg()` function. Copy it from [Wiring and pins](#2-wiring-and-pins).
+
+**`Dab.error` isn't 0 after `begin()`**
+The library can't talk to the radio chip. Check that:
+- the shield is pushed fully home
+- `DAB_CS` matches your board (8 on an UNO, 12 on an ESP32)
+- `SPI.begin()` is called before `Dab.begin()`
+
+**No DAB stations found**
+Fit the aerial and stand it upright, near a window if possible. DAB needs a better signal than FM. Scan all channels 0 to 37 rather than guessing.
+
+**"call of overloaded 'tune(int)' is ambiguous" when compiling**
+A plain number doesn't say whether you mean DAB or FM. Write `Dab.tune((uint8_t)29)` for DAB and `Dab.tune((uint16_t)9380)` for FM.
+
+**Accented letters show as wrong symbols**
+Print the text with [`Dab.printText()`](#dabprinttextout-text-charset-format) or [`Dab.convertText()`](#dabconverttextdest-size-text-charset-format) and the matching character set, rather than printing `Dab.ServiceData` or a label directly.
+
+**No text or pictures arrive**
+- `Dab.task()` must be called often from `loop()`; avoid long `delay()` calls.
+- Call `setCallback()` and `slideshow()` before tuning.
+- Not every station sends text or pictures.
+
+**`time()` seems to fail**
+It returns `false` when it worked (see [`Dab.time()`](#dabtimet)).
+
+**The sound breaks up**
+Check `Dab.quality` after `Dab.status()`. Below about 25% the signal is too weak: move the aerial.
+
+---
+
+More help, wiring diagrams and projects: [dabshield.com](https://www.dabshield.com/). The examples installed with the library (File → Examples → DABShield) are complete working radios: DABApp (serial console), DABLCD (character LCD), DABSlideShow and HybridRadio (colour touch screens).

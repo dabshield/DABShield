@@ -48,6 +48,8 @@
 /*********  DAB SHIELD V3.0 **********/
 // Setup up Speaker output.
 #define SPEAKER_OUTPUT  SPEAKER_STEREO   //SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO
+// Note: SPEAKER_DIFF drives one speaker across both amp outputs (louder) - that speaker plays the
+// LEFT channel only, so also use mono for the full sound. Headphones are not affected by this setting.
 
 const char *ssid = "WIFI_SSID";
 const char *password = "WIFI_PASSWORD";
@@ -575,7 +577,8 @@ uint8_t DAB_scan(void) {
       Ensemble[ensemble_index].freq_index = freq_index;
       Ensemble[ensemble_index].EnsembleID = Dab.EnsembleID;
       Ensemble[ensemble_index].ECC = Dab.ECC;
-      strcpy(Ensemble[ensemble_index].Ensemble, Dab.Ensemble);
+      //Our font only has plain letters (u-umlaut -> u)
+      Dab.convertText(Ensemble[ensemble_index].Ensemble, sizeof(Ensemble[ensemble_index].Ensemble), Dab.Ensemble, Dab.EnsembleCharset, DAB_TEXT_PLAIN);
 
       tft.setTextFont(0);
       tft.setTextColor(COLOR_RGB565_BLACK);
@@ -584,7 +587,7 @@ uint8_t DAB_scan(void) {
       {
         tft.drawString("Found:", 20, 210);
       }
-      sprintf(scanning, "%s (%d)", Dab.Ensemble, Dab.numberofservices);
+      sprintf(scanning, "%s (%d)", Ensemble[ensemble_index].Ensemble, Dab.numberofservices);
       tft.drawString(scanning, 20, 220 + (ensemble_index * 10));
 
       //ensure we don't overflow our array.
@@ -596,7 +599,7 @@ uint8_t DAB_scan(void) {
       for (i = 0; i < numofservices; i++) {
         Ensemble[ensemble_index].service[i].ServiceID = Dab.service[i].ServiceID;
         Ensemble[ensemble_index].service[i].CompID = Dab.service[i].CompID;
-        strcpy(Ensemble[ensemble_index].service[i].Label, Dab.service[i].Label);
+        Dab.convertText(Ensemble[ensemble_index].service[i].Label, sizeof(Ensemble[ensemble_index].service[i].Label), Dab.service[i].Label, Dab.service[i].Charset, DAB_TEXT_PLAIN);
       }
       totalservcies += numofservices;
       ensemble_index++;
@@ -634,19 +637,22 @@ void DABInit(void) {
 }
 
 void ServiceData(void) { 
+  char text[DAB_MAX_SERVICEDATA_LEN];
+
+  //Our font only has plain letters, so turn accented letters into plain ones (u-umlaut -> u).
+  //(Work on a copy: the library still needs Dab.ServiceData for DL+.)
+  Dab.convertText(text, sizeof(text), Dab.ServiceData, Dab.ServiceDataCharset, DAB_TEXT_PLAIN);
+
   //remove spaces from end of string.
-  for (uint8_t i = strlen(Dab.ServiceData) - 1; i > 0; i--) {
-    if (Dab.ServiceData[i] == ' ') {
-      Dab.ServiceData[i] = '\0';
-    } else {
-      break;
-    }
+  size_t len = strlen(text);
+  while ((len > 0) && (text[len - 1] == ' ')) {
+    text[--len] = '\0';
   }
 
   //new text...but we compare to the previous text, as an update isn't always different.
-  if (strcmp(service_text, Dab.ServiceData) != 0) {
+  if (strcmp(service_text, text) != 0) {
     //Text has changed, copy to current text and reset scrolling to beginning
-    strcpy(service_text, Dab.ServiceData);
+    strcpy(service_text, text);
     uint8_t text_len = strlen(service_text);
 
     tft.fillRect(0, 160, 480, 60, COLOR_BACKGROUND);
@@ -686,7 +692,7 @@ void ServiceData(void) {
     } else
       displayText(20, 160, service_text, COLOR_RADIO_TEXT, COLOR_BACKGROUND, 1, JUSTIFIED_LEFT);
     //Copy again so that we can tell if it changes...
-    strcpy(service_text, Dab.ServiceData);
+    strcpy(service_text, text);
   }
 }
 

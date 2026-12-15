@@ -22,11 +22,14 @@
 // v1.1 23/09/2020 - Added ESP32 D1 R32 Support
 // v2.0 27/02/2025 - Added Support for DAB Shield Pro
 // v2.0 27/08/2025 - Updated for IDE 2.3.3 onewards
+// v2.1 13/12/2026 - Uses the library's character sets, so UTF-8 stations show correctly too
 ////////////////////////////////////////////////////////////
 
 /*********  DAB SHIELD V3.0 **********/
 // Setup up Speaker output.
-#define SPEAKER_OUTPUT  SPEAKER_DIFF   //SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO
+#define SPEAKER_OUTPUT  SPEAKER_STEREO  //SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO
+// Note: SPEAKER_DIFF drives one speaker across both amp outputs (louder) - that speaker plays the
+// LEFT channel only, so also use mono for the full sound. Headphones are not affected by this setting.
 
 #include "Arduino.h"
 
@@ -214,7 +217,7 @@ const uint8_t obar[] = {0x0E,0x00,0x0E,0x11,0x11,0x11,0x0E,0x00};  //0x0B
 const uint8_t ubar[] = {0x0E,0x00,0x11,0x11,0x11,0x13,0x0D,0x00};  //0x0C
 
 //Conversion from extended EBU Latin (DAB/RDS) to LCD charset  (0x80 to 0xFF)
-const char EBULatintoLCD[0x80] = {0x08,0x08,0x09,0x09,0x0A,0x0A,0x0B,0x0B,0x0C,0x0C,'N', 'C', 'S', 0xE2,'i', 'Y',
+const uint8_t EBULatintoLCD[0x80] = {0x08,0x08,0x09,0x09,0x0A,0x0A,0x0B,0x0B,0x0C,0x0C,'N', 'C', 'S', 0xE2,'i', 'Y',
                                   0x08,0x08,0x09,0x09,0x0A,0x0A,0x0B,0x0B,0x0C,0x0C,'n', 'c', 's', 'g', 'i', 'y', 
                                   'a', 'a', 'c', '/', 'G', 'e', 'n', 0x0B,0xF7,'$', '$', '$', 0x7F,'^', 0x7E,'v', 
                                   '0', '1', '2', '3', '+', 'I', 'n', 0x0C,0xE4,'?', 0xFD,0xDF,'_', '_', '_', '_', 
@@ -435,26 +438,26 @@ void ScanforServices(void)
 //Callback from DAB Library when new service data (radio text) is recieved.
 void ServiceData(void)
 {
+  char text[DAB_MAX_SERVICEDATA_LEN];
+
+  //Stations send text as EBU Latin or UTF-8. Turn it into EBU Latin (one byte per letter),
+  //then into our LCD's letters. (Work on a copy: the library still needs Dab.ServiceData for DL+.)
+  Dab.convertText(text, sizeof(text), Dab.ServiceData, Dab.ServiceDataCharset, DAB_TEXT_EBU);
+
   //remove spaces from end of string.
-  for (uint8_t i = strlen(Dab.ServiceData) - 1; i > 0; i--)
+  size_t len = strlen(text);
+  while ((len > 0) && (text[len - 1] == ' '))
   {
-    if (Dab.ServiceData[i] == ' ')
-    {
-      Dab.ServiceData[i] = '\0';
-    }
-    else
-    {
-      break;
-    }
+    text[--len] = '\0';
   }
   //convert charset for our LCD display
-  replaceSpecialCharsInplace(Dab.ServiceData, strlen(Dab.ServiceData));         
-    
+  replaceSpecialCharsInplace(text, len);
+
   //new text...but we compare to the previous text, as an update isn't always different.
-  if (strcmp(service_text, Dab.ServiceData) != 0)
+  if (strcmp(service_text, text) != 0)
   {   
     //Text has changed, copy to current text and reset scrolling to beginning
-    strcpy(service_text, Dab.ServiceData);
+    strcpy(service_text, text);
     text_index = 0;
   }
   replaceSpecialCharsInplace(Dab.ps, strlen(Dab.ps));
@@ -1153,9 +1156,9 @@ uint8_t DAB_scan(void)
     {
       //Copy Services into Array...
       Ensemble[ensemble_index].freq_index = freq_index;
-      //Convert charset for our LCD display
-      replaceSpecialCharsInplace(Dab.Ensemble, strlen(Dab.Ensemble));         
-      strcpy(Ensemble[ensemble_index].Ensemble, Dab.Ensemble);
+      //Convert charset for our LCD display (EBU Latin first, then our LCD's letters)
+      Dab.convertText(Ensemble[ensemble_index].Ensemble, sizeof(Ensemble[ensemble_index].Ensemble), Dab.Ensemble, Dab.EnsembleCharset, DAB_TEXT_EBU);
+      replaceSpecialCharsInplace(Ensemble[ensemble_index].Ensemble, strlen(Ensemble[ensemble_index].Ensemble));
       //ensure we don't overflow our array.
       numofservices = Dab.numberofservices;
       if (numofservices > MAX_SERVICES_PER_ENSEMBLE)
@@ -1167,9 +1170,9 @@ uint8_t DAB_scan(void)
       {
         Ensemble[ensemble_index].service[i].ServiceID = Dab.service[i].ServiceID;
         Ensemble[ensemble_index].service[i].CompID = Dab.service[i].CompID;
-        //Convert charset for our LCD display
-        replaceSpecialCharsInplace(Dab.service[i].Label, strlen(Dab.service[i].Label));         
-        strcpy(Ensemble[ensemble_index].service[i].Label, Dab.service[i].Label);
+        //Convert charset for our LCD display (EBU Latin first, then our LCD's letters)
+        Dab.convertText(Ensemble[ensemble_index].service[i].Label, sizeof(Ensemble[ensemble_index].service[i].Label), Dab.service[i].Label, Dab.service[i].Charset, DAB_TEXT_EBU);
+        replaceSpecialCharsInplace(Ensemble[ensemble_index].service[i].Label, strlen(Ensemble[ensemble_index].service[i].Label));
       }
       ensemble_index++;
       //Limit to our array size
