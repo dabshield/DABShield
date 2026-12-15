@@ -52,6 +52,13 @@
                      accented letters shown correctly in every DAB character set,
                      "tune 5" is now "play 5" (DABApp's "tune" means a frequency),
                      ESP32 boards (WeMos D1 R32) as well as the UNO R4 WiFi
+   v1.1 15/12/2026 - ESP32 keep-alive byte removed (terminals showed it); Enter on
+                     its own answers "WebDAB ready"; commands typed with a Carriage
+                     Return line ending work too
+
+   WeMos D1 R32 note: some of these boards have a copy USB chip that repeats old
+   text over and over when the port is reopened without a reset. Press Enter (or
+   the reset button) and it stops. The web page does this for you.
 */
 
 #include <SPI.h>
@@ -147,7 +154,7 @@ void setup()
 {
   Serial.begin(SERIAL_SPEED);
   delay(1500);   // give the Serial Monitor a moment to connect
-  Serial.println(F("\nAVIT WebDAB v1.0 - type  help  for commands"));
+  Serial.println(F("\nAVIT WebDAB v1.1 - type  help  for commands"));
 
   loadSettings();    // Storage tab: get our saved stations, volume and tone
   radioStart();      // Radio tab: wake up the DAB Shield
@@ -175,15 +182,6 @@ void setup()
 void loop()
 {
   Dab.task();          // let the DAB library collect station text etc.
-
-#if defined(ARDUINO_ARCH_ESP32)
-  // Some ESP32 boards (e.g. WeMos D1 R32 copies) have a USB chip that keeps
-  // re-sending old data after the port is closed and opened again, until the
-  // board sends something new. A zero byte every 10 ms stops that; the web
-  // page and the Serial Monitor ignore it.
-  static unsigned long lastKeepAlive = 0;
-  if (millis() - lastKeepAlive >= 10) { lastKeepAlive = millis(); Serial.write((uint8_t)0); }
-#endif
 
   radioUpdate();       // Radio tab: carry on scanning, refresh the signal info
 

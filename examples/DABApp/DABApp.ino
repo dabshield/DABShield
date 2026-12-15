@@ -16,8 +16,10 @@
 // v2.0 27/02/2025 - Added Support for DAB Shield Pro
 // v2.1 11/12/2026 - Station text no longer mixes with the prompt, status fixes
 //                   (sample rate on UNO, quality %, kbps), works with DABApp.html (DABApp Console)
-// v2.2 15/12/2026 - ESP32: sends an invisible NUL every 10 ms, which stops some boards' USB
-//                   chips flooding the screen with repeated old text when the port is reopened
+// v2.2 15/12/2026 - ESP32: sent a NUL every 10 ms against a USB chip fault (see v2.3)
+// v2.3 15/12/2026 - ESP32 NUL keep-alive removed (terminals showed it). WeMos D1 R32 boards
+//                   with a copy USB chip may repeat old text when the port is reopened without
+//                   a reset: press Enter (or the board's reset button) and it stops.
 ///////////////////////////////////////////////////////////
 
 /*********  DAB SHIELD V3.0 **********/
@@ -204,17 +206,6 @@ void ServiceData(void)
 }
 
 void loop() {
-#if defined(ARDUINO_ARCH_ESP32)
-  // Some ESP32 boards (e.g. WeMos D1 R32) have a copy USB chip that, when the port is
-  // reopened, repeats old text over and over until the board sends something new.
-  // A NUL byte every 10 ms ends that straight away. Terminals don't show NULs.
-  static unsigned long lastKeepAlive = 0;
-  if (millis() - lastKeepAlive >= 10)
-  {
-    lastKeepAlive = millis();
-    Serial.write((uint8_t)0);
-  }
-#endif
   // put your main code here, to run repeatedly:
 
 #ifdef ANALOG_VOLUME

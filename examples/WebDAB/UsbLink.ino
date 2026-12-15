@@ -11,6 +11,7 @@
 
 char    usbLine[64];        // the command being typed / received
 uint8_t usbLength = 0;
+bool    usbLastCR = false;  // was the last character a carriage return?
 
 void usbUpdate()
 {
@@ -18,8 +19,12 @@ void usbUpdate()
   {
     char c = Serial.read();
 
-    if (c == '\r') continue;          // ignore "carriage return"
-    if (c != '\n')                    // not the end of the line yet
+    // A line ends with Enter: the Serial Monitor can send "carriage return" (\r),
+    // "new line" (\n) or both, so take either - but count \r\n as one Enter.
+    bool afterCR = usbLastCR;
+    usbLastCR = (c == '\r');
+    if (c == '\n' && afterCR) continue;
+    if (c != '\r' && c != '\n')      // not the end of the line yet
     {
       if (usbLength < sizeof(usbLine) - 1) usbLine[usbLength++] = c;
       continue;
@@ -28,7 +33,11 @@ void usbUpdate()
     // A whole line has arrived
     usbLine[usbLength] = '\0';
     usbLength = 0;
-    if (usbLine[0] == '\0') continue; // empty line
+    if (usbLine[0] == '\0')            // just Enter: say we're here
+    {                                  // (this also stops the WeMos USB fault - see WebDAB tab)
+      Serial.println(F("WebDAB ready - type  help  for commands"));
+      continue;
+    }
 
     if (strcmp(usbLine, "help") == 0)
     {

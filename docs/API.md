@@ -2,7 +2,7 @@
 
 This guide shows how to use the DABShield library to build your own DAB and FM radio with an Arduino. Every function has a short example. Three complete sketches are included that you can copy, upload and listen to straight away.
 
-Library version 2.2.0.
+Library version 2.2.1.
 
 ## Contents
 

@@ -447,7 +447,7 @@ let partialNode = null; // where it's shown
 function received(text) {
   // DABApp sends "\n" at line ends. Show whole lines with colours,
   // and the unfinished line (e.g. the "DAB>" prompt) as plain text.
-  partial += text.replace(/\0/g, "");   // ESP32 DABApp sends NULs as a keep-alive: ignore them
+  partial += text.replace(/\0/g, "");   // DABApp v2.2 on ESP32 sent NULs as a keep-alive: ignore them
   let end;
   while ((end = partial.indexOf("\n")) >= 0) {
     const line = partial.slice(0, end).replace(/\r/g, "");

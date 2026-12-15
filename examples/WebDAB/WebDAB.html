@@ -150,13 +150,19 @@ async function usbOpen(p) {
   port = p;
   await port.open({ baudRate: 115200 });
   writer = port.writable.getWriter();
+  // Some WeMos D1 R32 boards have a copy USB chip that repeats old text when the
+  // port is opened, until the board sends something new. Press "Enter" for the
+  // user: the radio answers, the repeating stops, and we ignore what came before.
+  usbIgnoreUntil = Date.now() + 500;
   readLines();
+  await writer.write(new TextEncoder().encode("\n"));
+  await new Promise(r => setTimeout(r, 500));
   link.mode = "usb";
   link.send = usbSend;
   start();
 }
 
-let usbReader = null, usbPipe = null;
+let usbReader = null, usbPipe = null, usbIgnoreUntil = 0;
 async function readLines() {
   const decoder = new TextDecoderStream();
   usbPipe = port.readable.pipeTo(decoder.writable).catch(() => {});
@@ -166,7 +172,8 @@ async function readLines() {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      text += value.replace(/\0/g, "");   // ESP32 boards send zero bytes to keep the USB chip quiet
+      if (Date.now() < usbIgnoreUntil) { text = ""; continue; }   // old text from the USB chip
+      text += value.replace(/\0/g, "");   // (WebDAB v1.0 on ESP32 sent zero bytes)
       let end;
       while ((end = text.indexOf("\n")) >= 0) {
         const line = text.slice(0, end).trim();
