@@ -48,8 +48,8 @@
 /*********  DAB SHIELD V3.0 **********/
 // Setup up Speaker output.
 #define SPEAKER_OUTPUT  SPEAKER_STEREO   //SPEAKER_NONE, SPEAKER_DIFF, SPEAKER_STEREO
-// Note: SPEAKER_DIFF drives one speaker across both amp outputs (louder) - that speaker plays the
-// LEFT channel only, so also use mono for the full sound. Headphones are not affected by this setting.
+// Note: SPEAKER_DIFF is for ONE speaker across both amp outputs (louder, mono on the speaker).
+// Headphones are not affected by this setting.
 
 const char *ssid = "WIFI_SSID";
 const char *password = "WIFI_PASSWORD";

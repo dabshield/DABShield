@@ -91,8 +91,8 @@ const long SERIAL_SPEED = 115200; // Serial Monitor speed (baud)
 
 // DAB Shield Pro speaker amp - set this to match how your speakers are wired:
 //   SPEAKER_STEREO  two speakers, left and right
-//   SPEAKER_DIFF    one speaker across both amp outputs (louder) - it plays the
-//                   LEFT channel only. Headphones are not affected by this setting.
+//   SPEAKER_DIFF    ONE speaker across both amp outputs (louder, mono on the speaker)
+//                   Headphones are not affected by this setting.
 //   SPEAKER_NONE    speaker amp off (headphones / line out only)
 #define SPEAKER_OUTPUT SPEAKER_STEREO
 
