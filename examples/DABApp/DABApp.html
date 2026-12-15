@@ -346,6 +346,9 @@ async function connect(choose) {
   setTimeout(() => { if (!sawMenu) send("help"); }, 3000);
   // When the menu and prompt have arrived, DABApp is ready
   if (await waitForPrompt("PartNo", 15000)) whenReady();
+  else if (writer) note("No reply from DABApp. This console only works with the DABApp example sketch: " +
+    "in the Arduino IDE open File > Examples > DABShield > DABApp and upload it, then press Connect again. " +
+    "(Other projects, such as the Hybrid Radio or Slideshow radio, don't take commands, so the console can't control them.)");
 }
 
 let reader = null, pipe = null;
